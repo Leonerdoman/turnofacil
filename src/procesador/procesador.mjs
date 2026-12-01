@@ -8,15 +8,13 @@ import { diaTexto, horaTexto, hoyColombia, armarInicio, textoHoraAmbigua } from 
 import { leerAclaracion } from '../interprete/aclaracion.mjs';
 import { ahoraColombia } from '../comun/hora.mjs';
 import { registrarCita, cancelarPorDuena } from '../dominio/cita.mjs';
+import { armarVista } from '../dominio/vista.mjs';
 import { seudonimo } from '../comun/seudonimo.mjs';
 
 const LENTA_MS = 10000;
 const VENCE_ACLARACION_MS = 30 * 60 * 1000;
 const INTENTOS_CANCELAR = 2; // se relee una sola vez tras un conflicto de versión (OQ-H6-5)
 const sinMetricas = { publicar() {} };
-// Listas de la vista (api-contract § 3.1.3). cancelada_duena no aparece (RB-10).
-const CONFIRMADAS = ['confirmada', 'confirmada_cerrada'];
-const SIN_CONFIRMAR = ['guardada', 'sin_confirmar', 'cancelada_clienta', 'cancelada_clienta_cerrada'];
 
 // Procesador: clasifica al remitente solo por su número (ADR-006) e interpreta los comandos de la dueña.
 // Cualquier otro número → no responde. Nunca registra nombre, servicio, teléfono ni texto (ADR-007).
@@ -236,28 +234,41 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
     return { ok: true, valor: { clasificacion: 'duena', resultado: 'no_entendido' } };
   }
 
+  // Comando Vista (api-contract § 3.1.3, FI-3): lee solo el día pedido del salón del remitente (ADR-006)
+  // y responde solo a la dueña. Nunca se arma en otro camino (US-03·3.6).
   async function vista(mensaje, salon, inicio) {
     const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
     log.info('comando_interpretado', { ...base, tipo: 'vista' });
     const pedido = interpretarVista(mensaje.texto, hoyColombia(reloj()));
-    let codigo = 'R-12';
-    let variables = {};
-    if (pedido.ok) {
-      const lectura = await repo.listarCitas(salon.salon_id);
-      if (!lectura.ok) return fallo(lectura, mensaje);
-      const delDia = lectura.valor
-        .filter((c) => c.inicio.slice(0, 10) === pedido.fecha)
-        .sort((a, b) => a.inicio.localeCompare(b.inicio));
-      const lista = (estados) => delDia.filter((c) => estados.includes(c.estado))
-        .map((c) => `${horaTexto(c.inicio)} · ${c.nombre_clienta} · ${c.servicio}`).join('\n') || '— ninguna';
-      const visibles = delDia.filter((c) => CONFIRMADAS.includes(c.estado) || SIN_CONFIRMAR.includes(c.estado));
-      const dia_texto = diaTexto(pedido.fecha);
-      codigo = visibles.length ? 'R-10' : 'R-11';
-      variables = { dia_texto, lista_confirmadas: lista(CONFIRMADAS), lista_sin_confirmar: lista(SIN_CONFIRMAR) };
+    if (!pedido.ok) {
+      log.info('VistaDiaNoEntendido', { ...base, resultado: 'dia_no_entendido' });
+      const envio = await responder(mensaje, salon, 'R-12', {}, null, inicio);
+      if (!envio.ok) return fallo(envio, mensaje);
+      return { ok: true, valor: { clasificacion: 'duena', resultado: 'dia_no_entendido' } };
     }
+
+    const lectura = await repo.listarCitasDelDia({ salon_id: salon.salon_id, dia: pedido.fecha });
+    if (!lectura.ok) return falloGuardado(mensaje, salon, 'vista', lectura.error, inicio);
+    const { confirmadas, sin_confirmar } = armarVista(lectura.valor);
+    const lista = (citas) => citas.map((c) => `${horaTexto(c.inicio)} · ${c.nombre_clienta} · ${c.servicio}`).join('\n') || '— ninguna';
+    const dia_texto = diaTexto(pedido.fecha);
+    const conCitas = confirmadas.length + sin_confirmar.length > 0;
+    const [codigo, variables, resultado] = conCitas
+      ? ['R-10', { dia_texto, lista_confirmadas: lista(confirmadas), lista_sin_confirmar: lista(sin_confirmar) }, 'vista_enviada']
+      : ['R-11', { dia_texto }, 'sin_citas'];
     const envio = await responder(mensaje, salon, codigo, variables, null, inicio);
     if (!envio.ok) return fallo(envio, mensaje);
-    return { ok: true, valor: { clasificacion: 'duena', resultado: pedido.ok ? 'vista' : 'dia_no_entendido' } };
+
+    // Después de responder (OQ-H7-6): solo el día y cantidades, sin datos personales (ADR-007).
+    const datos = { dia: pedido.fecha, cantidad_confirmadas: confirmadas.length, cantidad_sin_confirmar: sin_confirmar.length };
+    const evento = await repo.agregarEvento({
+      tipo: 'VistaEntregada', version: 1, salon_id: salon.salon_id,
+      causado_por: mensaje.mensaje_id, clave_idempotencia: `VistaEntregada:${mensaje.mensaje_id}`, datos,
+    });
+    // La dueña ya tiene su vista: el evento es solo medición, sin FallosGuardado (OQ-H7-4).
+    if (!evento.ok) log.error('fallo_guardado', { ...base, operacion: 'evento_vista_entregada', error_tipo: evento.error.codigo });
+    log.info('VistaEntregada', { ...base, ...datos, por_defecto: pedido.por_defecto, resultado });
+    return { ok: true, valor: { clasificacion: 'duena', resultado } };
   }
 
   // Clienta o número desconocido: nunca recibe respuesta ni toca citas, vista o aclaración (security-design § 4.2).

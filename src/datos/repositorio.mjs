@@ -70,6 +70,17 @@ export function crearRepositorio({ tabla }) {
           .filter((i) => i.sk.startsWith('CITA#'))
           .map(sinClaves)),
 
+    // Citas de un día del salón (api-contract § 4.2), en todos los estados: las listas las arma el
+    // Procesador (RB-10). El sk empieza por el inicio local, así que ya vuelven ordenadas por hora.
+    listarCitasDelDia: ({ salon_id, dia }) =>
+      resultado(async () => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) throw new Error('día inválido');
+        const prefijo = `CITA#${dia}T`;
+        return (await tabla.query({ pk: claves.salon(salon_id).pk, skDesde: prefijo }))
+          .filter((i) => i.sk.startsWith(prefijo))
+          .map(sinClaves);
+      }),
+
     // Citas de ese inicio exacto en el salón, solo en estados cancelables (api-contract § 4.2).
     // El nombre y el teléfono los compara el Procesador (plan-H6, OQ-H6-6).
     buscarCitasParaCancelar: ({ salon_id, inicio }) =>

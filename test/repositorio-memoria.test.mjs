@@ -170,3 +170,22 @@ test('aclaración pendiente: guardar, reemplazar, cerrar sin datos personales y 
   assert.equal((await repo.leerAclaracion('S1')).error.codigo, 'error_almacen');
   assert.equal((await repo.guardarAclaracion(base)).error.codigo, 'error_almacen');
 });
+
+test('listarCitasDelDia: solo ese día y ese salón, ordenadas por hora, con todos los estados', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorio({ tabla });
+  const cita = (salon_id, inicio, estado = 'guardada') => ({ cita_id: `${salon_id}-${inicio}`, salon_id, nombre_clienta: 'X', telefono: '+573000000101', servicio: 'corte', inicio, estado });
+  await repo.guardarCita(cita('S1', '2105-03-24T23:30:00-05:00'), { telefono_seudonimo: 'a' });
+  await repo.guardarCita(cita('S1', '2105-03-24T09:00:00-05:00', 'cancelada_duena'), { telefono_seudonimo: 'b' });
+  await repo.guardarCita(cita('S1', '2105-03-25T00:30:00-05:00'), { telefono_seudonimo: 'c' });
+  await repo.guardarCita(cita('S2', '2105-03-24T10:00:00-05:00'), { telefono_seudonimo: 'd' });
+  const r = await repo.listarCitasDelDia({ salon_id: 'S1', dia: '2105-03-24' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.valor.map((c) => c.inicio), ['2105-03-24T09:00:00-05:00', '2105-03-24T23:30:00-05:00']);
+  assert.deepEqual(r.valor.map((c) => c.estado), ['cancelada_duena', 'guardada']);
+  assert.equal('pk' in r.valor[0], false);
+  assert.deepEqual((await repo.listarCitasDelDia({ salon_id: 'S2', dia: '2105-03-25' })).valor, []);
+  assert.equal((await repo.listarCitasDelDia({ salon_id: 'S1', dia: '2105-03' })).error.codigo, 'error_almacen');
+  tabla.fallar = true;
+  assert.equal((await repo.listarCitasDelDia({ salon_id: 'S1', dia: '2105-03-24' })).error.codigo, 'error_almacen');
+});

@@ -16,7 +16,7 @@ La aplicación está publicada en <https://zvhwxb2sbh.execute-api.us-east-2.amaz
 | H4 | Aclarar si la hora es de mañana o de noche | Funcionando |
 | H5 | Solo la dueña da órdenes al chat | Funcionando |
 | H6 | Cancelar una cita por chat | Funcionando |
-| H7 | Pedir la vista de confirmadas y sin confirmar | Pendiente |
+| H7 | Pedir la vista de confirmadas y sin confirmar | Funcionando |
 | H8 | Enviar los dos recordatorios a la clienta | Pendiente |
 | H9 | La clienta confirma o cancela respondiendo | Pendiente |
 | H10 | La clienta se da de baja | Pendiente |
