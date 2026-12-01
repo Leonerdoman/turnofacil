@@ -11,6 +11,11 @@ export const claves = {
   citaRef: (citaId) => ({ pk: `CITAID#${citaId}`, sk: 'CITA' }),
   recordatorio: (citaId, tipo) => ({ pk: `CITAID#${citaId}`, sk: `REC#${tipo}` }),
   agenda: (hora, citaId, tipo) => ({ pk: `RECAGENDA#${hora.slice(0, 10)}`, sk: `${hora}#${citaId}#${tipo}` }),
+  // H9: cita asociada a una respuesta, respuestas guardadas y agenda de cierres (OQ-H9-2). Sin teléfono: solo seudónimo.
+  mensajeSalida: (mensajeSalidaId) => ({ pk: `MSGSAL#${mensajeSalidaId}`, sk: 'REC' }),
+  enviado: (seudonimo, enviadoEn, citaId, tipo) => ({ pk: `ENVIADOS#${seudonimo}`, sk: `${enviadoEn}#${citaId}#${tipo}` }),
+  respuesta: (pk, recibidaEn, mensajeId) => ({ pk, sk: `RESP#${recibidaEn}#${mensajeId}` }),
+  agendaCierre: (inicio, citaId) => ({ pk: `CIERREAGENDA#${inicio.slice(0, 10)}`, sk: `${inicio}#${citaId}` }),
   auditoriaPk: (salonId) => `AUDITORIA#${salonId}`,
   configCanalEmulado: () => ({ pk: 'CONFIG', sk: 'CANAL_EMULADO' }),
   envioEmulado: (destino, enviadoEn, mensajeId) => ({ pk: `EMU#${destino}`, sk: `${enviadoEn}#${mensajeId}` }),

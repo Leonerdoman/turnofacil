@@ -1,11 +1,12 @@
 import { isoColombia } from '../dominio/recordatorio.mjs';
 
 const TOPE = 20; // por ejecución, para no pasar de 10 s (OQ-H8-9)
+const TOPE_CIERRES = 20; // además de los recordatorios (OQ-H9-4)
 const VENCIDO_S = 120;
 const sinMetricas = { publicar() {} };
 
 // Vigilante (RFC § 2.1.4 capa 2): cada minuto envía lo vencido por el mismo emisor y cuenta lo que sigue vencido.
-export function crearVigilante({ repo, emitir, log, metricas = sinMetricas, reloj = () => new Date() }) {
+export function crearVigilante({ repo, emitir, cerrar = null, log, metricas = sinMetricas, reloj = () => new Date() }) {
   return async function ejecutarVigilante() {
     const ahora = reloj();
     metricas.publicar('Latido', 1);
@@ -30,6 +31,16 @@ export function crearVigilante({ repo, emitir, log, metricas = sinMetricas, relo
       : null;
     if (siguen_vencidos !== null) metricas.publicar('RecordatoriosVencidos', siguen_vencidos);
     const resumen = { encontrados: lista.valor.length, tomados, siguen_vencidos };
+    // Respaldo del cierre (H9): citas con inicio vencido que siguen sin estado final.
+    if (cerrar) {
+      resumen.cierres_tomados = 0;
+      const cierres = await repo.listarCierresVencidos({ ahora, margen_s: 60 });
+      if (!cierres.ok) log.error('fallo_almacen', { operacion: 'listar_cierres', error_tipo: cierres.error.codigo, resultado: 'error' });
+      for (const { cita_id } of cierres.ok ? cierres.valor.slice(0, TOPE_CIERRES) : []) {
+        const r = await cerrar({ version: 1, cita_id }, { via: 'vigilante' });
+        if (!['ya_final', 'antes_del_inicio', 'sin_cita'].includes(r.resultado)) resumen.cierres_tomados++;
+      }
+    }
     log.info('latido_vigilante', resumen);
     return resumen;
   };

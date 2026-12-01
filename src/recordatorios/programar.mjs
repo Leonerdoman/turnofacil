@@ -1,5 +1,5 @@
 import { horasDeRecordatorio, PENDIENTES, isoColombia } from '../dominio/recordatorio.mjs';
-import { nombreTarea } from './programador.mjs';
+import { nombreTarea, nombreCierre } from './programador.mjs';
 
 // Al registrar: 0 a 2 recordatorios y sus tareas. Si la tarea falla, el vigilante lo envía (RFC § 2.1.4 capa 2).
 // Al cancelar: los pendientes pasan a omitido y se intenta borrar sus tareas; el emisor vuelve a verificar igual.
@@ -7,8 +7,9 @@ export function crearProgramacion({ repo, programador, log, metricas }) {
   async function programarRecordatorios({ cita, telefono_seudonimo, ahora, correlacion_id }) {
     const base = { correlacion_id, salon_id: cita.salon_id, cita_id: cita.cita_id };
     const horas = horasDeRecordatorio({ inicio: cita.inicio, ahora });
-    if (horas.length === 0) return [];
+    // La referencia se guarda siempre: el cierre llega a la cita por su id aunque no haya recordatorios (H9).
     const ref = await repo.guardarReferenciaCita({ cita_id: cita.cita_id, salon_id: cita.salon_id, inicio: cita.inicio, telefono_seudonimo });
+    await programarCierre({ cita, ref, base });
     const programados = [];
     for (const { tipo, hora_programada } of horas) {
       const g = ref.ok ? await repo.guardarRecordatorio({ cita_id: cita.cita_id, salon_id: cita.salon_id, tipo, hora_programada, inicio: cita.inicio }) : ref;
@@ -23,6 +24,18 @@ export function crearProgramacion({ repo, programador, log, metricas }) {
       if (!t.ok) log.warn('programacion_fallida', { ...base, correlacion_id: nombre, tipo, error_tipo: t.error.codigo });
     }
     return programados;
+  }
+
+  // Cierre a la hora de inicio (api-contract § 4.3). Si la tarea falla, el vigilante cierra por la agenda.
+  async function programarCierre({ cita, ref, base }) {
+    const agenda = ref.ok ? await repo.guardarAgendaCierre({ cita_id: cita.cita_id, inicio: cita.inicio }) : ref;
+    if (!agenda.ok) {
+      log.error('fallo_guardado', { ...base, operacion: 'agenda_cierre', error_tipo: agenda.error.codigo });
+      metricas.publicar('FallosGuardado', 1);
+    }
+    const nombre = nombreCierre(cita.cita_id);
+    const t = await programador.programar({ nombre, hora_programada: cita.inicio, carga: { version: 1, cita_id: cita.cita_id } });
+    if (!t.ok) log.warn('programacion_fallida', { ...base, correlacion_id: nombre, error_tipo: t.error.codigo });
   }
 
   async function omitirPendientes({ cita, correlacion_id, ahora }) {
@@ -45,6 +58,10 @@ export function crearProgramacion({ repo, programador, log, metricas }) {
       const b = await programador.borrar(nombre);
       if (!b.ok) log.warn('borrado_tarea_fallido', { ...base, correlacion_id: nombre, error_tipo: b.error.codigo });
     }
+    // Si la tarea de cierre corre igual, no hace nada con una cita cancelada por la dueña.
+    const cierre = nombreCierre(cita.cita_id);
+    const b = await programador.borrar(cierre);
+    if (!b.ok) log.warn('borrado_tarea_fallido', { ...base, correlacion_id: cierre, error_tipo: b.error.codigo });
   }
 
   return { programarRecordatorios, omitirPendientes };

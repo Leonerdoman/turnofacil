@@ -1,7 +1,7 @@
 import { claves, sinClaves } from './claves.mjs';
 import { nuevoUlid } from '../comun/ulid.mjs';
 import { ahoraColombia } from '../comun/hora.mjs';
-import { CANCELABLES } from '../dominio/cita.mjs';
+import { CANCELABLES, FINALES } from '../dominio/cita.mjs';
 import { PENDIENTES, isoColombia } from '../dominio/recordatorio.mjs';
 
 const ENVIANDO_TRABADO_MS = 60 * 1000; // OQ-H8-8
@@ -209,6 +209,62 @@ export function crearRepositorio({ tabla }) {
           }
         }
         return lista.sort((a, b) => (a.hora_programada < b.hora_programada ? -1 : a.hora_programada > b.hora_programada ? 1 : 0));
+      }),
+
+    // Al enviar un recordatorio: índice por mensaje enviado y lista de enviados al teléfono (cita asociada, § 3.3).
+    registrarEnvioARespuesta: ({ mensaje_salida_id, cita_id, tipo, telefono_seudonimo, enviado_en }) =>
+      resultado(async () => {
+        await tabla.put({ ...claves.mensajeSalida(mensaje_salida_id), cita_id, tipo, telefono_seudonimo, enviado_en }, { siNoExiste: true });
+        await tabla.put({ ...claves.enviado(telefono_seudonimo, enviado_en, cita_id, tipo), cita_id, tipo }, { siNoExiste: true });
+        return null;
+      }),
+
+    buscarRecordatorioPorMensaje: (mensajeSalidaId) =>
+      resultado(async () => {
+        const item = await tabla.get(claves.mensajeSalida(mensajeSalidaId));
+        return item ? { cita_id: item.cita_id, tipo: item.tipo, telefono_seudonimo: item.telefono_seudonimo } : null;
+      }),
+
+    buscarUltimoRecordatorioDeTelefono: (telefono_seudonimo) =>
+      resultado(async () => {
+        const [item] = await tabla.query({ pk: `ENVIADOS#${telefono_seudonimo}`, descendente: true, limite: 1 });
+        return item ? { cita_id: item.cita_id, tipo: item.tipo, telefono_seudonimo } : null;
+      }),
+
+    // Una por mensaje_id (Inv-RES-01). Sin texto: solo la clasificación (OQ-H9-3).
+    guardarRespuesta: (r) =>
+      resultado(async () => {
+        const pk = r.cita_id ? claves.citaRef(r.cita_id).pk : claves.contacto(r.telefono_seudonimo).pk;
+        return (await tabla.put({ ...claves.respuesta(pk, r.recibida_en, r.mensaje_id), ...r }, { siNoExiste: true })) ? 'guardada' : 'existente';
+      }),
+
+    listarRespuestasDeCita: (citaId) =>
+      resultado(async () =>
+        (await tabla.query({ pk: claves.citaRef(citaId).pk, skDesde: 'RESP#' })).filter((i) => i.sk.startsWith('RESP#')).map(sinClaves)),
+
+    guardarAgendaCierre: ({ cita_id, inicio }) =>
+      resultado(async () => {
+        await tabla.put({ ...claves.agendaCierre(inicio, cita_id), cita_id }, { siNoExiste: true });
+        return null;
+      }),
+
+    // Agenda de hoy y de ayer: citas con inicio vencido hace más de margen_s que siguen sin estado final.
+    // Las entradas no se borran (el rol no tiene DeleteItem): se filtran por el estado de la cita.
+    listarCierresVencidos: ({ ahora, margen_s = 60 }) =>
+      resultado(async () => {
+        const ms = ahora.getTime();
+        const dias = [isoColombia(ms - 24 * 3600 * 1000), isoColombia(ms)].map((t) => t.slice(0, 10));
+        const lista = [];
+        for (const dia of dias) {
+          for (const e of await tabla.query({ pk: `CIERREAGENDA#${dia}` })) {
+            const inicio = e.sk.slice(0, 25);
+            if (Date.parse(inicio) > ms - margen_s * 1000) continue;
+            const ref = await tabla.get(claves.citaRef(e.cita_id));
+            const cita = ref && await tabla.get(claves.cita(ref.salon_id, ref.inicio, ref.telefono_seudonimo));
+            if (cita && !FINALES.includes(cita.estado)) lista.push({ cita_id: e.cita_id, inicio });
+          }
+        }
+        return lista;
       }),
 
     leerConfigCanalEmulado: () => resultado(async () => sinClaves(await tabla.get(claves.configCanalEmulado()))),

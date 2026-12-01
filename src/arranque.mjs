@@ -11,6 +11,7 @@ import { crearLectorSecretos } from './comun/secretos.mjs';
 import { crearProgramadorAws } from './recordatorios/programador.mjs';
 import { crearEmisor, esCargaRecordatorio } from './recordatorios/emisor.mjs';
 import { crearVigilante } from './recordatorios/vigilante.mjs';
+import { crearCierre, esCargaCierre } from './recordatorios/cierre.mjs';
 
 const RUTAS = {
   'POST /prueba/canal-emulado/mensajes': recibirMensaje,
@@ -42,7 +43,9 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
   const logEmisor = raiz.hijo('emisor');
   const logVigilante = raiz.hijo('vigilante');
   const emitir = crearEmisor({ repo, canal, log: logEmisor, metricas, reloj });
-  const vigilar = crearVigilante({ repo, emitir, log: logVigilante, metricas, reloj });
+  const logCierre = raiz.hijo('cierre');
+  const cerrar = crearCierre({ repo, log: logCierre, metricas, reloj });
+  const vigilar = crearVigilante({ repo, emitir, cerrar, log: logVigilante, metricas, reloj });
 
   // Tareas que no son peticiones HTTP (.build/reglas.md): nunca lanzan; los errores quedan en ERROR.
   async function atenderTarea(evento) {
@@ -59,6 +62,11 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
       if (esCargaRecordatorio(evento)) {
         const r = await emitir({ version: 1, cita_id: evento.cita_id, tipo: evento.tipo }, { via: 'emisor' });
         log.info('tarea_recordatorio', { correlacion_id, resultado: r.resultado, duracion_ms: Date.now() - inicio });
+        return r;
+      }
+      if (esCargaCierre(evento)) {
+        const r = await cerrar({ version: 1, cita_id: evento.cita_id }, { via: 'cierre' });
+        logCierre.info('tarea_cierre', { correlacion_id: `cierre-${evento.cita_id}`, resultado: r.resultado, duracion_ms: Date.now() - inicio });
         return r;
       }
       log.warn('evento_desconocido', { resultado: 'ignorado', duracion_ms: Date.now() - inicio });
@@ -131,7 +139,7 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
         resultado = 'clave_invalida';
         log.warn('clave_invalida', { trace_id, ruta });
       } else {
-        const r = await accion(evento, { repo, almacen, cola, log });
+        const r = await accion(evento, { repo, almacen, cola, log, reloj: reloj ?? (() => new Date()) });
         respuesta = r.respuesta;
         correlacion_id = r.correlacion_id ?? correlacion_id;
         if (respuesta.statusCode >= 400) resultado = JSON.parse(respuesta.body).error.codigo;

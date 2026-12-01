@@ -33,7 +33,7 @@ function validarMensaje(cuerpo) {
 }
 
 // POST /prueba/canal-emulado/mensajes (api-contract § 10.1)
-export async function recibirMensaje(evento, { repo, cola, log }) {
+export async function recibirMensaje(evento, { repo, cola, log, reloj = () => new Date() }) {
   const cuerpo = leerCuerpo(evento);
   const problema = validarMensaje(cuerpo);
   if (problema) return invalido(problema);
@@ -53,7 +53,7 @@ export async function recibirMensaje(evento, { repo, cola, log }) {
     version: 1,
     mensaje_id: `emu.${nuevoUlid()}`,
     telefono_remitente: cuerpo.telefono,
-    recibido_en: ahoraColombia(),
+    recibido_en: ahoraColombia(reloj()),
     texto: cuerpo.texto,
     responde_a: cuerpo.responde_a ?? null,
   };

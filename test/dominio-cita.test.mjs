@@ -54,3 +54,54 @@ test('cancelarPorDuena: estados finales o inicio ya llegado → no_cancelable', 
   assert.equal(cancelarPorDuena({ cita, ahora: new Date('2026-11-25T20:00:00Z') }).motivo, 'no_cancelable');
   assert.equal(cancelarPorDuena({ cita, ahora: new Date('2026-11-25T20:01:00Z') }).motivo, 'no_cancelable');
 });
+
+// H9 · respuestas de la clienta y cierre
+import { aplicarRespuesta, cerrar, motivoSinConfirmar, FINALES } from '../src/dominio/cita.mjs';
+
+const INICIO9 = '2026-12-05T15:00:00-05:00';
+const ANTES = '2026-12-04T18:05:00-05:00';
+const cita9 = (estado) => ({ cita_id: 'C', inicio: INICIO9, estado, ultima_respuesta_valida: null });
+
+test('H9 · aplicarRespuesta: tabla estado × clasificación', () => {
+  const esperado = {
+    guardada: { confirma: ['confirmada', 'CitaConfirmada'], cancela: ['cancelada_clienta', 'CitaCanceladaPorLaClienta'] },
+    confirmada: { confirma: 'sin_cambio', cancela: ['cancelada_clienta', 'CitaCanceladaPorLaClienta'] },
+    cancelada_clienta: { confirma: ['confirmada', 'CitaReconfirmada'], cancela: 'sin_cambio' },
+  };
+  for (const estado of ['guardada', 'confirmada', 'cancelada_clienta', ...FINALES]) {
+    for (const clasificacion of ['confirma', 'cancela', 'no_entendida', 'baja']) {
+      const r = aplicarRespuesta({ cita: cita9(estado), clasificacion, recibida_en: ANTES });
+      const e = esperado[estado]?.[clasificacion];
+      if (FINALES.includes(estado)) assert.deepEqual(r, { aplicada: false, motivo: 'estado_final' });
+      else if (!e) assert.deepEqual(r, { aplicada: false, motivo: clasificacion });
+      else if (typeof e === 'string') assert.deepEqual(r, { aplicada: false, motivo: e });
+      else {
+        assert.equal(r.aplicada, true);
+        assert.equal(r.cita.estado, e[0]);
+        assert.equal(r.evento, e[1]);
+        assert.equal(r.estado_anterior, estado);
+        assert.deepEqual(r.cita.ultima_respuesta_valida, { clasificacion, recibida_en: ANTES });
+      }
+    }
+  }
+});
+
+test('H9 · aplicarRespuesta: desde la hora de inicio no se aplica', () => {
+  assert.deepEqual(aplicarRespuesta({ cita: cita9('guardada'), clasificacion: 'confirma', recibida_en: INICIO9 }), { aplicada: false, motivo: 'despues_del_inicio' });
+});
+
+test('H9 · cerrar: los 7 estados y antes del inicio', () => {
+  const ahora = new Date(INICIO9);
+  assert.equal(cerrar({ cita: cita9('guardada'), ahora }).estado_final, 'sin_confirmar');
+  assert.equal(cerrar({ cita: cita9('confirmada'), ahora }).estado_final, 'confirmada_cerrada');
+  assert.equal(cerrar({ cita: cita9('cancelada_clienta'), ahora }).cita.estado, 'cancelada_clienta_cerrada');
+  for (const e of FINALES) assert.deepEqual(cerrar({ cita: cita9(e), ahora }), { ok: false, motivo: 'ya_final' });
+  assert.deepEqual(cerrar({ cita: cita9('guardada'), ahora: new Date(Date.parse(INICIO9) - 1000) }), { ok: false, motivo: 'antes_del_inicio' });
+});
+
+test('H9 · motivoSinConfirmar', () => {
+  assert.equal(motivoSinConfirmar({ recordatorios: [] }), 'sin_respuesta');
+  assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'enviado' }] }), 'sin_respuesta');
+  assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'no_entregable' }, { estado: 'incumplido' }] }), 'no_entregable');
+  assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'omitido_por_baja' }], clienta_dada_de_baja_al_registrar: true }), 'baja');
+});

@@ -12,6 +12,7 @@ import { armarVista } from '../dominio/vista.mjs';
 import { seudonimo } from '../comun/seudonimo.mjs';
 import { crearProgramacion } from '../recordatorios/programar.mjs';
 import { programadorNulo } from '../recordatorios/programador.mjs';
+import { crearAtenderRespuesta } from '../respuestas/aplicar-respuesta.mjs';
 
 const LENTA_MS = 10000;
 const VENCE_ACLARACION_MS = 30 * 60 * 1000;
@@ -22,6 +23,7 @@ const sinMetricas = { publicar() {} };
 // Cualquier otro número → no responde. Nunca registra nombre, servicio, teléfono ni texto (ADR-007).
 export function crearProcesador({ repo, canal, log, reloj = () => new Date(), metricas = sinMetricas, claveSeudonimo = () => undefined, programador = programadorNulo }) {
   const programacion = crearProgramacion({ repo, programador, log, metricas });
+  const atenderRespuesta = crearAtenderRespuesta({ repo, log, metricas, reloj });
   function fallo(r, mensaje) {
     log.error('fallo_almacen', { correlacion_id: mensaje.mensaje_id, error_tipo: r.error.codigo, resultado: 'error' });
     return { ok: false, error: r.error };
@@ -276,19 +278,19 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
     return { ok: true, valor: { clasificacion: 'duena', resultado } };
   }
 
-  // Clienta o número desconocido: nunca recibe respuesta ni toca citas, vista o aclaración (security-design § 4.2).
-  // Las dos callan igual, así que la respuesta no revela si el número es de una clienta.
+  // Clienta o número desconocido: nunca recibe respuesta ni toca la vista o la aclaración (security-design § 4.2).
+  // Las dos callan igual, así que la respuesta no revela si el número es de una clienta. La clienta solo puede
+  // confirmar o cancelar sus propias citas (H9); un comando suyo se clasifica igual y termina no entendido.
   async function noDuena(mensaje, inicio) {
     const telefono_seudonimo = seudonimo(mensaje.telefono_remitente, claveSeudonimo());
     const contacto = await repo.buscarContactoClienta(telefono_seudonimo);
     // Si la búsqueda falla se trata como desconocido: el resultado visible es el mismo y no vale reintentar.
     const remitente = contacto.ok && contacto.valor ? 'clienta' : 'desconocido';
     const base = { correlacion_id: mensaje.mensaje_id, telefono_seudonimo };
-    log.info('remitente_clasificado', { ...base, remitente, resultado: 'sin_efecto', duracion_ms: Date.now() - inicio });
+    log.info('remitente_clasificado', { ...base, remitente, resultado: remitente === 'clienta' ? 'respuesta' : 'sin_efecto', duracion_ms: Date.now() - inicio });
     const comando = detectarComando(mensaje.texto);
     if (comando) log.warn('comando_de_no_duena', { ...base, remitente, tipo_comando: comando });
-    // Registro, no evento de dominio: el evento cuelga de un recordatorio que llega en H9 (OQ-H5-4).
-    if (remitente === 'clienta') log.info('RespuestaNoEntendida', { ...base, tipo_contenido: mensaje.texto === null ? 'otro' : 'texto' });
+    if (remitente === 'clienta') return atenderRespuesta(mensaje, telefono_seudonimo, inicio);
     return { ok: true, valor: { clasificacion: remitente, resultado: 'sin_efecto' } };
   }
 

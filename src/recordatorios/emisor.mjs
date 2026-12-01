@@ -85,7 +85,14 @@ export function crearEmisor({ repo, canal, log, metricas = sinMetricas, reloj = 
       const tarde = retraso_s > LIMITE_RETRASO_S;
       const intentos = [...rec.intentos, { en: isoColombia(momento.getTime()), resultado: 'aceptado', via }];
       const estado = tarde ? 'enviado_tarde' : 'enviado';
-      await guardar(rec, { estado, intentos, enviado_en: isoColombia(momento.getTime()), retraso_s, via, mensaje_salida_id: envio.valor.mensaje_id }, base);
+      const enviado_en = isoColombia(momento.getTime());
+      await guardar(rec, { estado, intentos, enviado_en, retraso_s, via, mensaje_salida_id: envio.valor.mensaje_id }, base);
+      // Índices para asociar la respuesta de la clienta (H9). Si fallan, el recordatorio queda enviado igual.
+      const indice = await repo.registrarEnvioARespuesta({ mensaje_salida_id: envio.valor.mensaje_id, cita_id, tipo, telefono_seudonimo: leida.valor.telefono_seudonimo, enviado_en });
+      if (!indice.ok) {
+        log.error('fallo_guardado', { ...base, operacion: 'indice_respuesta', error_tipo: indice.error.codigo });
+        metricas.publicar('FallosGuardado', 1);
+      }
       await evento(rec, 'RecordatorioEnviado', { retraso_s, via, intentos: intentos.length, tarde });
       log.info('RecordatorioEnviado', { ...base, retraso_s, intentos: intentos.length, tarde, resultado: estado });
       metricas.publicar('RetrasoEnvio', retraso_s);

@@ -18,7 +18,7 @@ La aplicación está publicada en <https://zvhwxb2sbh.execute-api.us-east-2.amaz
 | H6 | Cancelar una cita por chat | Funcionando |
 | H7 | Pedir la vista de confirmadas y sin confirmar | Funcionando |
 | H8 | Enviar los dos recordatorios a la clienta | Funcionando |
-| H9 | La clienta confirma o cancela respondiendo | Pendiente |
+| H9 | La clienta confirma o cancela respondiendo | Funcionando |
 | H10 | La clienta se da de baja | Pendiente |
 | H11 | Avisar a la dueña cuando una clienta cancela | Pendiente |
 | H12 | Operaciones de soporte del equipo | Pendiente |

@@ -12,7 +12,7 @@ const PERSONALES = ['Laura', 'tinte', '3000000150', '+57', 'Hola '];
 test('cargas, registros, métricas y eventos sin datos personales; intentos sin detalle', async () => {
   const a = armarH8({ ahora: T('08:00:00', '2026-12-01') });
   const cita = await a.registrar(SABADO);
-  for (const t of a.programador.tareas.values()) {
+  for (const t of [...a.programador.tareas.values()].filter((t) => t.nombre.startsWith('rec-'))) {
     assert.deepEqual(Object.keys(t.carga).sort(), ['cita_id', 'tipo', 'version']);
     for (const p of PERSONALES) assert.ok(!JSON.stringify(t.carga).includes(p));
   }

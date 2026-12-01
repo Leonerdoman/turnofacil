@@ -189,3 +189,41 @@ test('listarCitasDelDia: solo ese día y ese salón, ordenadas por hora, con tod
   tabla.fallar = true;
   assert.equal((await repo.listarCitasDelDia({ salon_id: 'S1', dia: '2105-03-24' })).error.codigo, 'error_almacen');
 });
+
+// H9 · índices de respuesta, respuestas guardadas y agenda de cierres
+test('H9 · índice por mensaje y último recordatorio del teléfono', async () => {
+  const repo = crearRepositorioMemoria();
+  await repo.registrarEnvioARespuesta({ mensaje_salida_id: 'emu.1', cita_id: 'A', tipo: 'dia_antes', telefono_seudonimo: 'S1', enviado_en: '2026-12-04T15:00:00-05:00' });
+  await repo.registrarEnvioARespuesta({ mensaje_salida_id: 'emu.2', cita_id: 'B', tipo: 'dia_antes', telefono_seudonimo: 'S1', enviado_en: '2026-12-04T16:00:00-05:00' });
+  assert.deepEqual((await repo.buscarRecordatorioPorMensaje('emu.1')).valor, { cita_id: 'A', tipo: 'dia_antes', telefono_seudonimo: 'S1' });
+  assert.equal((await repo.buscarRecordatorioPorMensaje('emu.x')).valor, null);
+  assert.equal((await repo.buscarUltimoRecordatorioDeTelefono('S1')).valor.cita_id, 'B');
+  assert.equal((await repo.buscarUltimoRecordatorioDeTelefono('S2')).valor, null);
+});
+
+test('H9 · una respuesta por mensaje_id', async () => {
+  const repo = crearRepositorioMemoria();
+  const r = { mensaje_id: 'm1', cita_id: 'A', telefono_seudonimo: 'S1', clasificacion: 'confirma', recibida_en: '2026-12-04T18:00:00-05:00', aplicada: true };
+  assert.equal((await repo.guardarRespuesta(r)).valor, 'guardada');
+  assert.equal((await repo.guardarRespuesta(r)).valor, 'existente');
+  assert.equal((await repo.listarRespuestasDeCita('A')).valor.length, 1);
+});
+
+test('H9 · cierres vencidos respetan el margen, el cambio de día y el estado', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorioMemoria(tabla);
+  const alta = async (cita_id, inicio, estado = 'guardada') => {
+    await repo.guardarCita({ cita_id, salon_id: 'SAL', inicio, estado }, { telefono_seudonimo: cita_id });
+    await repo.guardarReferenciaCita({ cita_id, salon_id: 'SAL', inicio, telefono_seudonimo: cita_id });
+    await repo.guardarAgendaCierre({ cita_id, inicio });
+  };
+  await alta('A', '2026-12-04T23:30:00-05:00');
+  await alta('B', '2026-12-05T00:00:00-05:00');
+  await alta('C', '2026-12-05T00:00:00-05:00', 'cancelada_duena');
+  const ids = async (ahora) => (await repo.listarCierresVencidos({ ahora: new Date(ahora), margen_s: 60 })).valor.map((c) => c.cita_id);
+  assert.deepEqual(await ids('2026-12-05T00:00:30-05:00'), ['A']);
+  assert.deepEqual(await ids('2026-12-05T00:01:00-05:00'), ['A', 'B']);
+  tabla.fallar = true;
+  assert.equal((await repo.listarCierresVencidos({ ahora: new Date() })).error.codigo, 'error_almacen');
+  assert.equal((await repo.guardarRespuesta({ mensaje_id: 'x', cita_id: 'A', recibida_en: 'x' })).ok, false);
+});

@@ -14,7 +14,7 @@ test('AC-1: R-01 avisa los recordatorios, quedan 2 programados y 2 tareas a hora
   const [r01] = await a.enviados(DUENA);
   assert.ok(r01.texto.endsWith('Le enviaremos los recordatorios.'));
   assert.deepEqual((await a.recordatorios(cita.cita_id)).map((r) => [r.tipo, r.estado]), [['dia_antes', 'programado'], ['dos_horas_antes', 'programado']]);
-  assert.deepEqual([...a.programador.tareas.values()].map((t) => [t.nombre, t.hora_programada, t.carga]), [
+  assert.deepEqual([...a.programador.tareas.values()].filter((t) => t.nombre.startsWith('rec-')).map((t) => [t.nombre, t.hora_programada, t.carga]), [
     [`rec-${cita.cita_id}-dia_antes`, '2105-03-15T18:00:00-05:00', { version: 1, cita_id: cita.cita_id, tipo: 'dia_antes' }],
     [`rec-${cita.cita_id}-dos_horas_antes`, '2105-03-16T13:00:00-05:00', { version: 1, cita_id: cita.cita_id, tipo: 'dos_horas_antes' }],
   ]);
@@ -58,7 +58,7 @@ test('AC-4: registrada a las 8:00 pm del día anterior, sale solo el de 2 horas 
   const a = armarH8({ ahora: T('20:00:00') });
   const cita = await a.registrar('Cita: Laura Gómez, 3000000150, tinte, 02/12/2026, 3:00 pm');
   assert.deepEqual((await a.recordatorios(cita.cita_id)).map((r) => r.tipo), ['dos_horas_antes']);
-  assert.equal(a.programador.tareas.size, 1);
+  assert.equal([...a.programador.tareas.keys()].filter((n) => n.startsWith('rec-')).length, 1);
   assert.deepEqual((await a.eventos('CitaRegistrada'))[0].datos.recordatorios_programados, ['dos_horas_antes']);
   a.en(T('13:00:00', '2026-12-02'));
   await a.disparar(cita.cita_id, 'dos_horas_antes');
@@ -71,7 +71,7 @@ test('AC-4: si ya no queda ninguno a tiempo, no se crea ninguno y R-01 es igual'
   const a = armarH8({ ahora: T('14:30:00') });
   const cita = await a.registrar('Cita: Laura Gómez, 3000000150, tinte, 01/12/2026, 3:00 pm');
   assert.deepEqual(await a.recordatorios(cita.cita_id), []);
-  assert.equal(a.programador.tareas.size, 0);
+  assert.equal([...a.programador.tareas.keys()].filter((n) => n.startsWith('rec-')).length, 0);
   assert.ok((await a.enviados(DUENA))[0].texto.endsWith('Le enviaremos los recordatorios.'));
 });
 
@@ -82,7 +82,7 @@ test('AC-5: una cita cancelada no recibe recordatorios aunque las tareas y el vi
   assert.ok((await a.enviados(DUENA)).some((m) => m.codigo === 'R-08'));
   assert.deepEqual((await a.recordatorios(cita.cita_id)).map((r) => r.estado), ['omitido', 'omitido']);
   assert.deepEqual((await a.eventos('RecordatorioOmitido')).map((e) => e.datos.motivo), ['cita_cancelada', 'cita_cancelada']);
-  assert.equal(a.programador.tareas.size, 0);
+  assert.equal([...a.programador.tareas.keys()].filter((n) => n.startsWith('rec-')).length, 0);
   for (const [t, tipo] of [[T('18:00:00', '2026-12-04'), 'dia_antes'], [T('13:00:00', '2026-12-05'), 'dos_horas_antes']]) {
     a.en(t);
     await a.disparar(cita.cita_id, tipo);
@@ -187,7 +187,7 @@ test('error permanente: no entregable, sin reintento', async () => {
 test('tarea perdida o sin programador: el vigilante lo envía pasado el margen de 60 s', async () => {
   const a = armarH8({ ahora: T('08:00:00'), programador: programadorNulo });
   const cita = await a.registrar(SABADO);
-  assert.equal(a.registros('programacion_fallida').length, 2);
+  assert.equal(a.registros('programacion_fallida').filter((r) => r.correlacion_id.startsWith('rec-')).length, 2);
   a.en(T('18:00:59', '2026-12-04'));
   await a.vigilar();
   assert.equal((await a.enviados(CLIENTA)).length, 0);

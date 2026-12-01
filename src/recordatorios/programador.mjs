@@ -1,5 +1,6 @@
 // Puerto Programador (api-contract § 4.3): tareas de una sola vez que llaman a la propia función.
 export const nombreTarea = (cita_id, tipo) => `rec-${cita_id}-${tipo}`;
+export const nombreCierre = (cita_id) => `cierre-${cita_id}`;
 
 const NO_CONFIGURADO = { ok: false, error: { codigo: 'programador_no_configurado' } };
 const ERROR = { ok: false, error: { codigo: 'error_programador' } };
