@@ -50,7 +50,7 @@ test('AC-1: la cita queda guardada y la dueña recibe R-01 en menos de 10 s', as
   assert.equal(m.cita_id, cita.cita_id);
   const eventos = (await repo.listarEventos(id)).valor.filter((e) => e.tipo === 'CitaRegistrada');
   assert.equal(eventos.length, 1);
-  assert.deepEqual(eventos[0].datos, { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados: [] });
+  assert.deepEqual(eventos[0].datos, { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados: ['dia_antes', 'dos_horas_antes'] });
   const latencia = lineas.map((l) => JSON.parse(l)).find((l) => 'LatenciaRespuestaDueña' in l);
   assert.ok(latencia.LatenciaRespuestaDueña < 10000);
 });

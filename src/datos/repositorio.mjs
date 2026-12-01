@@ -2,6 +2,9 @@ import { claves, sinClaves } from './claves.mjs';
 import { nuevoUlid } from '../comun/ulid.mjs';
 import { ahoraColombia } from '../comun/hora.mjs';
 import { CANCELABLES } from '../dominio/cita.mjs';
+import { PENDIENTES, isoColombia } from '../dominio/recordatorio.mjs';
+
+const ENVIANDO_TRABADO_MS = 60 * 1000; // OQ-H8-8
 
 // Puerto Repositorio (api-contract § 4.2, subconjunto de H1) sobre una tabla con
 // get/put/query. La tabla cambia (memoria o DynamoDB); la lógica es la misma (ADR-005).
@@ -134,6 +137,79 @@ export function crearRepositorio({ tabla }) {
 
     buscarContactoClienta: (telefono_seudonimo) =>
       resultado(async () => sinClaves(await tabla.get(claves.contacto(telefono_seudonimo)))),
+
+    buscarSalonPorId: (salonId) => resultado(async () => sinClaves(await tabla.get(claves.salon(salonId)))),
+
+    // Referencia para llegar a la cita solo con su id (OQ-H8-3). Lleva el seudónimo, nunca el teléfono.
+    guardarReferenciaCita: ({ cita_id, salon_id, inicio, telefono_seudonimo }) =>
+      resultado(async () => {
+        await tabla.put({ ...claves.citaRef(cita_id), cita_id, salon_id, inicio, telefono_seudonimo }, { siNoExiste: true });
+        return null;
+      }),
+
+    buscarCitaPorId: (citaId) =>
+      resultado(async () => {
+        const ref = await tabla.get(claves.citaRef(citaId));
+        if (!ref) return null;
+        const cita = await tabla.get(claves.cita(ref.salon_id, ref.inicio, ref.telefono_seudonimo));
+        return cita ? { cita: sinClaves(cita), telefono_seudonimo: ref.telefono_seudonimo } : null;
+      }),
+
+    // Uno por (cita, tipo) (Inv-REC-01): si ya existe no se pisa. Sin teléfono ni seudónimo.
+    guardarRecordatorio: (rec) =>
+      resultado(async () => {
+        const item = { ...claves.recordatorio(rec.cita_id, rec.tipo), ...rec, estado: 'programado', version: 1, intentos: [] };
+        const nuevo = await tabla.put(item, { siNoExiste: true });
+        await tabla.put({ ...claves.agenda(rec.hora_programada, rec.cita_id, rec.tipo), cita_id: rec.cita_id, tipo: rec.tipo }, { siNoExiste: true });
+        return nuevo ? 'creado' : 'existente';
+      }),
+
+    leerRecordatorio: (citaId, tipo) => resultado(async () => sinClaves(await tabla.get(claves.recordatorio(citaId, tipo)))),
+
+    listarRecordatoriosDeCita: (citaId) =>
+      resultado(async () =>
+        (await tabla.query({ pk: claves.citaRef(citaId).pk, skDesde: 'REC#' })).filter((i) => i.sk.startsWith('REC#')).map(sinClaves)),
+
+    // Reserva atómica (Inv-REC-03): solo un emisor pasa de programado/reintentar a enviando.
+    reservarEnvio: (citaId, tipo, { ahora }) =>
+      resultado(async () => {
+        const item = await tabla.get(claves.recordatorio(citaId, tipo));
+        if (!item || !PENDIENTES.includes(item.estado)) return { reserva: 'perdida' };
+        const nuevo = { ...item, estado: 'enviando', estado_previo: item.estado, reservado_en: isoColombia(ahora.getTime()), version: item.version + 1 };
+        if (!(await tabla.put(nuevo, { siVersion: item.version }))) return { reserva: 'perdida' };
+        return { reserva: 'ganada', recordatorio: sinClaves(nuevo) };
+      }),
+
+    actualizarRecordatorio: (rec, { version_esperada }) =>
+      resultado(async () => {
+        const item = { ...claves.recordatorio(rec.cita_id, rec.tipo), ...rec, version: version_esperada + 1 };
+        return (await tabla.put(item, { siVersion: version_esperada })) ? 'ok' : 'conflicto';
+      }),
+
+    // Agenda de hoy y de ayer (Colombia). Vencidos: programado con más de margen_s, reintentar ya
+    // listo y enviando trabado por más de 60 s. Ordenados por hora programada.
+    listarRecordatoriosVencidos: ({ ahora, margen_s = 60 }) =>
+      resultado(async () => {
+        const ms = ahora.getTime();
+        const hasta = isoColombia(ms);
+        const dias = [isoColombia(ms - 24 * 3600 * 1000), hasta].map((t) => t.slice(0, 10));
+        const vistos = new Set();
+        const lista = [];
+        for (const dia of dias) {
+          for (const e of await tabla.query({ pk: `RECAGENDA#${dia}` })) {
+            if (e.sk.slice(0, 25) > hasta || vistos.has(e.sk)) continue;
+            vistos.add(e.sk);
+            const rec = sinClaves(await tabla.get(claves.recordatorio(e.cita_id, e.tipo)));
+            if (!rec) continue;
+            const vencido =
+              (rec.estado === 'programado' && Date.parse(rec.hora_programada) <= ms - margen_s * 1000)
+              || (rec.estado === 'reintentar' && Date.parse(rec.proximo_intento_en ?? rec.hora_programada) <= ms)
+              || (rec.estado === 'enviando' && Date.parse(rec.reservado_en) <= ms - ENVIANDO_TRABADO_MS);
+            if (vencido) lista.push(rec);
+          }
+        }
+        return lista.sort((a, b) => (a.hora_programada < b.hora_programada ? -1 : a.hora_programada > b.hora_programada ? 1 : 0));
+      }),
 
     leerConfigCanalEmulado: () => resultado(async () => sinClaves(await tabla.get(claves.configCanalEmulado()))),
   };

@@ -10,6 +10,8 @@ import { ahoraColombia } from '../comun/hora.mjs';
 import { registrarCita, cancelarPorDuena } from '../dominio/cita.mjs';
 import { armarVista } from '../dominio/vista.mjs';
 import { seudonimo } from '../comun/seudonimo.mjs';
+import { crearProgramacion } from '../recordatorios/programar.mjs';
+import { programadorNulo } from '../recordatorios/programador.mjs';
 
 const LENTA_MS = 10000;
 const VENCE_ACLARACION_MS = 30 * 60 * 1000;
@@ -18,7 +20,8 @@ const sinMetricas = { publicar() {} };
 
 // Procesador: clasifica al remitente solo por su número (ADR-006) e interpreta los comandos de la dueña.
 // Cualquier otro número → no responde. Nunca registra nombre, servicio, teléfono ni texto (ADR-007).
-export function crearProcesador({ repo, canal, log, reloj = () => new Date(), metricas = sinMetricas, claveSeudonimo = () => undefined }) {
+export function crearProcesador({ repo, canal, log, reloj = () => new Date(), metricas = sinMetricas, claveSeudonimo = () => undefined, programador = programadorNulo }) {
+  const programacion = crearProgramacion({ repo, programador, log, metricas });
   function fallo(r, mensaje) {
     log.error('fallo_almacen', { correlacion_id: mensaje.mensaje_id, error_tipo: r.error.codigo, resultado: 'error' });
     return { ok: false, error: r.error };
@@ -85,10 +88,11 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
       log.error('fallo_guardado', { ...base, cita_id: cita.cita_id, operacion: 'contacto_clienta', error_tipo: contacto.error.codigo });
       metricas.publicar('FallosGuardado', 1);
     }
+    const recordatorios_programados = await programacion.programarRecordatorios({ cita, telefono_seudonimo, ahora: reloj(), correlacion_id: mensaje.mensaje_id });
     const evento = await repo.agregarEvento({
       tipo: 'CitaRegistrada', version: 1, salon_id: salon.salon_id, cita_id: cita.cita_id,
       causado_por: mensaje.mensaje_id, clave_idempotencia: `CitaRegistrada:${mensaje.mensaje_id}`,
-      datos: { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados: [] },
+      datos: { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados },
     });
     if (evento.ok) log.info('CitaRegistrada', { ...base, cita_id: cita.cita_id });
     else {
@@ -191,6 +195,7 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
 
   async function cancelada(mensaje, salon, { cita, estado_anterior }, inicio) {
     const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, cita_id: cita.cita_id };
+    await programacion.omitirPendientes({ cita, correlacion_id: mensaje.mensaje_id, ahora: reloj() });
     const evento = await repo.agregarEvento({
       tipo: 'CitaCanceladaPorLaDueña', version: 1, salon_id: salon.salon_id, cita_id: cita.cita_id,
       causado_por: mensaje.mensaje_id, clave_idempotencia: `CitaCanceladaPorLaDueña:${mensaje.mensaje_id}`,

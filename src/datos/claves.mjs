@@ -7,6 +7,10 @@ export const claves = {
   cita: (salonId, inicio, seudonimo) => ({ pk: `SALON#${salonId}`, sk: `CITA#${inicio}#${seudonimo}` }),
   aclaracion: (salonId) => ({ pk: `SALON#${salonId}`, sk: 'ACLARACION' }),
   contacto: (seudonimo) => ({ pk: `CONTACTO#${seudonimo}`, sk: 'CONTACTO' }),
+  // H8: llegar a la cita solo con su id, sus recordatorios y la agenda del vigilante (OQ-H8-3).
+  citaRef: (citaId) => ({ pk: `CITAID#${citaId}`, sk: 'CITA' }),
+  recordatorio: (citaId, tipo) => ({ pk: `CITAID#${citaId}`, sk: `REC#${tipo}` }),
+  agenda: (hora, citaId, tipo) => ({ pk: `RECAGENDA#${hora.slice(0, 10)}`, sk: `${hora}#${citaId}#${tipo}` }),
   auditoriaPk: (salonId) => `AUDITORIA#${salonId}`,
   configCanalEmulado: () => ({ pk: 'CONFIG', sk: 'CANAL_EMULADO' }),
   envioEmulado: (destino, enviadoEn, mensajeId) => ({ pk: `EMU#${destino}`, sk: `${enviadoEn}#${mensajeId}` }),

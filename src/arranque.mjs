@@ -8,6 +8,9 @@ import { cargarConfigCanalEmulado, verificarClave } from './prueba/clave.mjs';
 import { recibirMensaje, listarEnviados, consultarSalonDePrueba } from './rutas/canal-emulado.mjs';
 import { recibirWebhook, verificarSuscripcion } from './rutas/webhook-meta.mjs';
 import { crearLectorSecretos } from './comun/secretos.mjs';
+import { crearProgramadorAws } from './recordatorios/programador.mjs';
+import { crearEmisor, esCargaRecordatorio } from './recordatorios/emisor.mjs';
+import { crearVigilante } from './recordatorios/vigilante.mjs';
 
 const RUTAS = {
   'POST /prueba/canal-emulado/mensajes': recibirMensaje,
@@ -24,18 +27,47 @@ const RUTAS_WEBHOOK = {
 const noExiste = () => error(404, 'ruta_no_encontrada', 'la ruta no existe');
 
 // Arma el handler con dependencias inyectadas: en Lambda las reales, en pruebas las de memoria.
-export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: canalInyectado, leerSecreto }) {
+export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: canalInyectado, leerSecreto, programador = crearProgramadorAws(env) }) {
   const raiz = crearLog({ componente: 'canal_emulado', salida });
   const log = raiz.hijo('canal_emulado');
   // Segunda barrera (§ 10.6): en producción el canal emulado no arranca y el handler tampoco.
   // Un canal inyectado (el adaptador real cuando exista) no pasa por esa elección.
   const canal = canalInyectado ?? elegirCanal({ env, almacen, reloj });
   let config = null;
+  const metricas = crearMetricas({ espacio: env.METRICAS_ESPACIO, salida, reloj });
   const procesador = crearProcesador({
-    repo, canal, log: raiz.hijo('procesador'), reloj,
-    metricas: crearMetricas({ espacio: env.METRICAS_ESPACIO, salida, reloj }),
+    repo, canal, log: raiz.hijo('procesador'), reloj, metricas, programador,
     claveSeudonimo: () => config?.claveSeudonimo,
   });
+  const logEmisor = raiz.hijo('emisor');
+  const logVigilante = raiz.hijo('vigilante');
+  const emitir = crearEmisor({ repo, canal, log: logEmisor, metricas, reloj });
+  const vigilar = crearVigilante({ repo, emitir, log: logVigilante, metricas, reloj });
+
+  // Tareas que no son peticiones HTTP (.build/reglas.md): nunca lanzan; los errores quedan en ERROR.
+  async function atenderTarea(evento) {
+    const inicio = Date.now();
+    const periodica = evento && Object.keys(evento).length === 1 && evento.opos === 'tarea_periodica';
+    const log = periodica ? logVigilante : logEmisor;
+    const correlacion_id = periodica ? undefined : `rec-${evento?.cita_id}-${evento?.tipo}`;
+    try {
+      if (periodica) {
+        const r = await vigilar();
+        log.info('tarea_periodica', { ...r, resultado: 'ok', duracion_ms: Date.now() - inicio });
+        return r;
+      }
+      if (esCargaRecordatorio(evento)) {
+        const r = await emitir({ version: 1, cita_id: evento.cita_id, tipo: evento.tipo }, { via: 'emisor' });
+        log.info('tarea_recordatorio', { correlacion_id, resultado: r.resultado, duracion_ms: Date.now() - inicio });
+        return r;
+      }
+      log.warn('evento_desconocido', { resultado: 'ignorado', duracion_ms: Date.now() - inicio });
+      return { resultado: 'ignorado' };
+    } catch (e) {
+      log.error('error_interno', { correlacion_id, error_tipo: e?.name ?? 'Error', resultado: 'error_interno', duracion_ms: Date.now() - inicio });
+      return { resultado: 'error_interno' };
+    }
+  }
   let avisado = false;
   const secretos = crearLectorSecretos({ env, leerSecreto, reloj });
   const receptor = raiz.hijo('receptor');
@@ -77,6 +109,7 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
   }
 
   return async function handler(evento) {
+    if (!evento?.requestContext?.http) return atenderTarea(evento);
     const inicio = Date.now();
     const metodo = evento?.requestContext?.http?.method ?? 'GET';
     const ruta = evento?.rawPath ?? evento?.requestContext?.http?.path ?? '/';
