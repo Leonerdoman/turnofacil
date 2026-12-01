@@ -1,11 +1,89 @@
-import { TEXTOS } from './respuestas.mjs';
+import { armarRespuesta, respuestaDeRechazo } from './respuestas.mjs';
+import { detectarComando } from '../interprete/comando.mjs';
+import { interpretarRegistrar } from '../interprete/registrar.mjs';
+import { diaTexto, horaTexto, hoyColombia } from '../interprete/fecha-hora.mjs';
+import { registrarCita } from '../dominio/cita.mjs';
+import { seudonimo } from '../comun/seudonimo.mjs';
 
-// Procesador mínimo de H1: clasifica al remitente solo por su número (ADR-006).
-// Dueña → R-06 (H2 reemplaza esta rama por el intérprete). Cualquier otro número → no responde.
-export function crearProcesador({ repo, canal, log }) {
+const LENTA_MS = 10000;
+const sinMetricas = { publicar() {} };
+
+// Procesador: clasifica al remitente solo por su número (ADR-006) e interpreta los comandos de la dueña.
+// Cualquier otro número → no responde. Nunca registra nombre, servicio, teléfono ni texto (ADR-007).
+export function crearProcesador({ repo, canal, log, reloj = () => new Date(), metricas = sinMetricas, claveSeudonimo = () => undefined }) {
   function fallo(r, mensaje) {
     log.error('fallo_almacen', { correlacion_id: mensaje.mensaje_id, error_tipo: r.error.codigo, resultado: 'error' });
     return { ok: false, error: r.error };
+  }
+
+  async function responder(mensaje, salon, codigo, variables, cita_id, inicio) {
+    const envio = await canal.enviarTexto({
+      destino: salon.numero_duena,
+      codigo,
+      texto: armarRespuesta(codigo, variables),
+      referencia: { salon_id: salon.salon_id, cita_id, tipo_mensaje: 'respuesta_duena' },
+    });
+    if (!envio.ok) return envio;
+    const latencia = Date.parse(envio.valor.aceptado_en) - Date.parse(mensaje.recibido_en);
+    if (!Number.isNaN(latencia)) {
+      metricas.publicar('LatenciaRespuestaDueña', latencia, 'Milliseconds');
+      metricas.publicar('RespuestaDueñaLenta', latencia > LENTA_MS ? 1 : 0, 'Count');
+    }
+    log.info('respuesta_enviada', {
+      correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, cita_id, codigo,
+      mensaje_salida_id: envio.valor.mensaje_id, resultado: 'ok', duracion_ms: Date.now() - inicio,
+    });
+    return envio;
+  }
+
+  async function registrar(mensaje, salon, inicio) {
+    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
+    log.info('comando_interpretado', { ...base, tipo: 'registrar' });
+    const ahora = reloj();
+    const interpretado = interpretarRegistrar(mensaje.texto, hoyColombia(ahora));
+    // El salon_id sale solo del remitente; el intérprete no lee ningún identificador de salón.
+    const armado = interpretado.ok
+      ? registrarCita({ datos: interpretado.datos, salon_id: salon.salon_id, ahora })
+      : interpretado;
+    let motivo = armado.ok ? null : armado.motivo;
+    let fecha = {};
+
+    if (armado.ok) {
+      const { cita } = armado;
+      const guardado = await repo.guardarCita(cita, { telefono_seudonimo: seudonimo(cita.telefono, claveSeudonimo()) });
+      if (!guardado.ok) {
+        log.error('fallo_guardado', { ...base, operacion: 'registrar', error_tipo: guardado.error.codigo, resultado: 'error_al_guardar' });
+        metricas.publicar('FallosGuardado', 1);
+        const envio = await responder(mensaje, salon, 'R-07', {}, null, inicio);
+        if (!envio.ok) return fallo(envio, mensaje);
+        return { ok: true, valor: { clasificacion: 'duena', resultado: 'error_al_guardar' } };
+      }
+      if (guardado.valor === 'ok') {
+        const evento = await repo.agregarEvento({
+          tipo: 'CitaRegistrada', version: 1, salon_id: salon.salon_id, cita_id: cita.cita_id,
+          causado_por: mensaje.mensaje_id, clave_idempotencia: `CitaRegistrada:${mensaje.mensaje_id}`,
+          datos: { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados: [] },
+        });
+        if (evento.ok) log.info('CitaRegistrada', { ...base, cita_id: cita.cita_id });
+        else {
+          // La cita ya existe: se confirma igual (OQ-H2-7).
+          log.error('fallo_guardado', { ...base, cita_id: cita.cita_id, operacion: 'evento_cita_registrada', error_tipo: evento.error.codigo });
+          metricas.publicar('FallosGuardado', 1);
+        }
+        const variables = { clienta: cita.nombre_clienta, servicio: cita.servicio, dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
+        const envio = await responder(mensaje, salon, 'R-01', variables, cita.cita_id, inicio);
+        if (!envio.ok) return fallo(envio, mensaje);
+        return { ok: true, valor: { clasificacion: 'duena', resultado: 'guardada', cita_id: cita.cita_id } };
+      }
+      motivo = 'duplicada';
+      fecha = { dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
+    }
+
+    log.info('RegistroRechazado', { ...base, motivo, resultado: `rechazado:${motivo}` });
+    const { codigo, variables } = respuestaDeRechazo(motivo, fecha);
+    const envio = await responder(mensaje, salon, codigo, variables, null, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: `rechazado:${motivo}` } };
   }
 
   return {
@@ -28,18 +106,11 @@ export function crearProcesador({ repo, canal, log }) {
       }
 
       log.info('remitente_clasificado', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, remitente: 'duena' });
+      if (detectarComando(mensaje.texto) === 'registrar') return registrar(mensaje, salon, inicio);
+
       log.info('comando_no_entendido', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, resultado: 'no_entendido' });
-      const envio = await canal.enviarTexto({
-        destino: salon.numero_duena,
-        codigo: 'R-06',
-        texto: TEXTOS['R-06'],
-        referencia: { salon_id: salon.salon_id, tipo_mensaje: 'respuesta_duena' },
-      });
+      const envio = await responder(mensaje, salon, 'R-06', {}, null, inicio);
       if (!envio.ok) return fallo(envio, mensaje);
-      log.info('respuesta_enviada', {
-        correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, codigo: 'R-06',
-        mensaje_salida_id: envio.valor.mensaje_id, resultado: 'ok', duracion_ms: Date.now() - inicio,
-      });
       return { ok: true, valor: { clasificacion: 'duena', resultado: 'no_entendido' } };
     },
   };

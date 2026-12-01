@@ -1,5 +1,6 @@
 import { error } from './comun/http.mjs';
 import { crearLog } from './comun/log.mjs';
+import { crearMetricas } from './comun/metricas.mjs';
 import { elegirCanal } from './canal/elegir-canal.mjs';
 import { crearProcesador } from './procesador/procesador.mjs';
 import { crearColaEnProceso } from './cola/cola-en-proceso.mjs';
@@ -21,8 +22,12 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
   // Segunda barrera (§ 10.6): en producción el canal emulado no arranca y el handler tampoco.
   // Un canal inyectado (el adaptador real cuando exista) no pasa por esa elección.
   const canal = canalInyectado ?? elegirCanal({ env, almacen, reloj });
-  const procesador = crearProcesador({ repo, canal, log: raiz.hijo('procesador') });
   let config = null;
+  const procesador = crearProcesador({
+    repo, canal, log: raiz.hijo('procesador'), reloj,
+    metricas: crearMetricas({ espacio: env.METRICAS_ESPACIO, salida, reloj }),
+    claveSeudonimo: () => config?.claveSeudonimo,
+  });
   let cola = null;
   let avisado = false;
 

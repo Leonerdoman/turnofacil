@@ -56,6 +56,19 @@ export function crearRepositorio({ tabla }) {
         return completo;
       }),
 
+    // Un solo put condicional: la clave (salón, inicio, seudónimo del teléfono) garantiza Inv-CIT-04.
+    guardarCita: (cita, { telefono_seudonimo }) =>
+      resultado(async () => {
+        const item = { ...claves.cita(cita.salon_id, cita.inicio, telefono_seudonimo), ...cita, version: 1 };
+        return (await tabla.put(item, { siNoExiste: true })) ? 'ok' : 'duplicada';
+      }),
+
+    listarCitas: (salonId) =>
+      resultado(async () =>
+        (await tabla.query({ pk: claves.salon(salonId).pk, skDesde: 'CITA#' }))
+          .filter((i) => i.sk.startsWith('CITA#'))
+          .map(sinClaves)),
+
     listarEventos: (salonId) =>
       resultado(async () => (await tabla.query({ pk: claves.auditoriaPk(salonId) })).map(sinClaves)),
 

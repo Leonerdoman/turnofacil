@@ -4,6 +4,7 @@ export const claves = {
   duena: (numero) => ({ pk: `DUENA#${numero}`, sk: 'SALON' }),
   mensaje: (mensajeId) => ({ pk: `MSG#${mensajeId}`, sk: 'MSG' }),
   auditoria: (salonId, ts, eventoId) => ({ pk: `AUDITORIA#${salonId}`, sk: `${ts}#${eventoId}` }),
+  cita: (salonId, inicio, seudonimo) => ({ pk: `SALON#${salonId}`, sk: `CITA#${inicio}#${seudonimo}` }),
   auditoriaPk: (salonId) => `AUDITORIA#${salonId}`,
   configCanalEmulado: () => ({ pk: 'CONFIG', sk: 'CANAL_EMULADO' }),
   envioEmulado: (destino, enviadoEn, mensajeId) => ({ pk: `EMU#${destino}`, sk: `${enviadoEn}#${mensajeId}` }),

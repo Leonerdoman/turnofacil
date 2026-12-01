@@ -36,6 +36,25 @@ function contratoRepositorio(nombre, crear) {
     assert.equal(r.valor.length, 2);
     assert.equal(r.valor[0].tipo, 'alta_salon');
   });
+  test(`${nombre}: guardarCita es única por salón, teléfono e inicio (Inv-CIT-04)`, async () => {
+    const repo = crear();
+    const cita = (salon_id, telefono, inicio, cita_id) => ({
+      cita_id, salon_id, nombre_clienta: 'Laura', telefono, servicio: 'tinte', inicio, estado: 'guardada',
+      ultima_respuesta_valida: null, registrada_en: '2026-12-01T10:00:00.000-05:00',
+      clienta_dada_de_baja_al_registrar: false, datos_borrados: false,
+    });
+    const tel = '+573000000101';
+    const inicio = '2105-03-15T15:00:00-05:00';
+    const op = { telefono_seudonimo: 'abc123' };
+    assert.deepEqual(await repo.guardarCita(cita('A', tel, inicio, 'c1'), op), { ok: true, valor: 'ok' });
+    assert.deepEqual(await repo.guardarCita(cita('A', tel, inicio, 'c2'), op), { ok: true, valor: 'duplicada' });
+    assert.equal((await repo.guardarCita(cita('B', tel, inicio, 'c3'), op)).valor, 'ok');
+    assert.equal((await repo.guardarCita(cita('A', tel, '2105-03-15T16:00:00-05:00', 'c4'), op)).valor, 'ok');
+    const citas = (await repo.listarCitas('A')).valor;
+    assert.deepEqual(citas.map((c) => c.cita_id).sort(), ['c1', 'c4']);
+    assert.equal(citas[0].version, 1);
+    assert.equal(citas[0].telefono, tel);
+  });
 }
 
 contratoRepositorio('memoria', () => crearRepositorioMemoria());
@@ -69,4 +88,16 @@ test('almacén emulado: no devuelve envíos vencidos (7 días)', async () => {
   await almacen.guardarEnvio({ destino: '+573000000001', mensaje_id: 'emu.V', enviado_en: '2026-11-01T10:00:00.000-05:00', forma: 'texto', texto: 't' });
   const r = await almacen.listarEnvios({ destino: '+573000000001', limite: 20, ahora: new Date('2026-11-25T15:00:00Z') });
   assert.deepEqual(r.valor, []);
+});
+
+test('clave de la cita sin teléfono ni nombre, y error_almacen al guardar', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorioMemoria(tabla);
+  const c = { cita_id: 'c1', salon_id: 'A', nombre_clienta: 'Laura', telefono: '+573000000101', servicio: 't', inicio: '2105-03-15T15:00:00-05:00' };
+  await repo.guardarCita(c, { telefono_seudonimo: 'seud' });
+  const item = [...tabla.items.values()].find((i) => i.sk.startsWith('CITA#'));
+  assert.equal(item.pk, 'SALON#A');
+  assert.equal(item.sk, 'CITA#2105-03-15T15:00:00-05:00#seud');
+  tabla.fallar = true;
+  assert.equal((await repo.guardarCita({ ...c, cita_id: 'c2' }, { telefono_seudonimo: 'otro' })).error.codigo, 'error_almacen');
 });
