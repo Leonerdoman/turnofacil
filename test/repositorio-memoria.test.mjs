@@ -55,7 +55,29 @@ function contratoRepositorio(nombre, crear) {
     assert.equal(citas[0].version, 1);
     assert.equal(citas[0].telefono, tel);
   });
+
+  test(`${nombre}: Contacto de clienta por seudónimo, único y sin datos personales (H5)`, async () => {
+    const repo = crear();
+    assert.deepEqual(await repo.buscarContactoClienta('abc'), { ok: true, valor: null });
+    assert.deepEqual(await repo.asegurarContactoClienta('abc'), { ok: true, valor: 'creado' });
+    assert.deepEqual(await repo.asegurarContactoClienta('abc'), { ok: true, valor: 'existente' });
+    const c = (await repo.buscarContactoClienta('abc')).valor;
+    assert.equal(c.telefono_seudonimo, 'abc');
+    assert.equal(c.condicion, 'activa');
+    assert.deepEqual(Object.keys(c).sort(), ['condicion', 'creado_en', 'telefono_seudonimo']);
+  });
 }
+
+test('memoria: asegurar no pisa un Contacto dado de baja y la clave es por seudónimo', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorioMemoria(tabla);
+  await tabla.put({ pk: 'CONTACTO#xyz', sk: 'CONTACTO', telefono_seudonimo: 'xyz', condicion: 'dada_de_baja' });
+  assert.equal((await repo.asegurarContactoClienta('xyz')).valor, 'existente');
+  assert.equal((await repo.buscarContactoClienta('xyz')).valor.condicion, 'dada_de_baja');
+  tabla.fallar = true;
+  assert.equal((await repo.asegurarContactoClienta('xyz')).error.codigo, 'error_almacen');
+  assert.equal((await repo.buscarContactoClienta('xyz')).error.codigo, 'error_almacen');
+});
 
 contratoRepositorio('memoria', () => crearRepositorioMemoria());
 

@@ -6,11 +6,19 @@ import { crearProcesador } from './procesador/procesador.mjs';
 import { crearColaEnProceso } from './cola/cola-en-proceso.mjs';
 import { cargarConfigCanalEmulado, verificarClave } from './prueba/clave.mjs';
 import { recibirMensaje, listarEnviados, consultarSalonDePrueba } from './rutas/canal-emulado.mjs';
+import { recibirWebhook, verificarSuscripcion } from './rutas/webhook-meta.mjs';
+import { crearLectorSecretos } from './comun/secretos.mjs';
 
 const RUTAS = {
   'POST /prueba/canal-emulado/mensajes': recibirMensaje,
   'GET /prueba/canal-emulado/mensajes-enviados': listarEnviados,
   'GET /prueba/canal-emulado/salon-de-prueba': consultarSalonDePrueba,
+};
+
+// Frontera A: existe en todos los ambientes y no depende del modo del canal emulado ni de X-Clave-Prueba.
+const RUTAS_WEBHOOK = {
+  'GET /webhook/meta': verificarSuscripcion,
+  'POST /webhook/meta': recibirWebhook,
 };
 
 const noExiste = () => error(404, 'ruta_no_encontrada', 'la ruta no existe');
@@ -28,8 +36,11 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
     metricas: crearMetricas({ espacio: env.METRICAS_ESPACIO, salida, reloj }),
     claveSeudonimo: () => config?.claveSeudonimo,
   });
-  let cola = null;
   let avisado = false;
+  const secretos = crearLectorSecretos({ env, leerSecreto, reloj });
+  const receptor = raiz.hijo('receptor');
+  // Las dos fronteras usan la misma cola en proceso y el mismo Procesador; el seudónimo sale de la configuración vigente.
+  const cola = { encolar: (m) => crearColaEnProceso({ procesador, claveSeudonimo: config?.claveSeudonimo }).encolar(m) };
 
   async function configuracion() {
     // Se guarda solo en modo estricto; si no, se vuelve a leer en la siguiente petición
@@ -41,14 +52,36 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
       avisado = true;
       log.warn('clave_no_configurada', { resultado: 'rutas_sin_clave' });
     }
-    cola = crearColaEnProceso({ procesador, claveSeudonimo: config.claveSeudonimo });
     return config;
+  }
+
+  async function atenderWebhook(accion, evento, metodo, ruta) {
+    const inicio = Date.now();
+    const trace_id = evento?.headers?.['x-amzn-trace-id'];
+    let r;
+    try {
+      // La configuración solo aporta la clave del seudónimo; su modo no habilita ni bloquea el webhook.
+      if (metodo === 'POST') await configuracion();
+      r = await accion(evento, { secretos, cola, log: receptor, reloj });
+    } catch (e) {
+      r = { respuesta: error(500, 'error_interno', 'error inesperado'), resultado: 'error_interno' };
+      receptor.error('error_interno', { trace_id, error_tipo: e?.name ?? 'Error' });
+    }
+    const campos = {
+      metodo, ruta, estado_http: r.respuesta.statusCode, correlacion_id: r.correlacion_id ?? evento?.requestContext?.requestId,
+      trace_id, resultado: r.resultado, duracion_ms: Date.now() - inicio,
+    };
+    if (r.respuesta.statusCode >= 500) receptor.error('peticion_webhook', campos);
+    else receptor.info('peticion_webhook', campos);
+    return r.respuesta;
   }
 
   return async function handler(evento) {
     const inicio = Date.now();
     const metodo = evento?.requestContext?.http?.method ?? 'GET';
     const ruta = evento?.rawPath ?? evento?.requestContext?.http?.path ?? '/';
+    const webhook = RUTAS_WEBHOOK[`${metodo} ${ruta}`];
+    if (webhook) return atenderWebhook(webhook, evento, metodo, ruta);
     const trace_id = evento?.headers?.['x-amzn-trace-id'];
     let respuesta;
     let correlacion_id = evento?.requestContext?.requestId;

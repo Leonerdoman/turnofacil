@@ -34,7 +34,7 @@ const CITA = 'Cita: Laura Gómez, 3000000101, tinte, 15/03/2105, 3:00 pm';
 test('un número que no es dueña no registra ni recibe respuesta', async () => {
   const { repo, almacen, salonA, salonB, escribir } = await armar();
   const r = await escribir('+573000000901', CITA);
-  assert.equal(r.valor.clasificacion, 'no_duena');
+  assert.equal(r.valor.clasificacion, 'desconocido');
   assert.equal((await repo.listarCitas(salonA.salon_id)).valor.length, 0);
   assert.equal((await repo.listarCitas(salonB.salon_id)).valor.length, 0);
   assert.equal((await almacen.listarEnvios({ destino: '+573000000901', limite: 20 })).valor.length, 0);

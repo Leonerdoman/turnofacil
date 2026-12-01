@@ -14,7 +14,7 @@ La aplicación está publicada en <https://zvhwxb2sbh.execute-api.us-east-2.amaz
 | H2 | Registrar una cita por chat | Funcionando |
 | H3 | Rechazar un registro incompleto o inválido | Funcionando |
 | H4 | Aclarar si la hora es de mañana o de noche | Funcionando |
-| H5 | Solo la dueña da órdenes al chat | Pendiente |
+| H5 | Solo la dueña da órdenes al chat | Funcionando |
 | H6 | Cancelar una cita por chat | Pendiente |
 | H7 | Pedir la vista de confirmadas y sin confirmar | Pendiente |
 | H8 | Enviar los dos recordatorios a la clienta | Pendiente |

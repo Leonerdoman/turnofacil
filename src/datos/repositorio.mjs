@@ -95,6 +95,17 @@ export function crearRepositorio({ tabla }) {
         return null;
       }),
 
+    // Contacto de clienta (domain-model § 3.5): uno por teléfono seudonimizado, sin nombre ni teléfono.
+    // Con siNoExiste: nunca pisa una condición ya escrita (por ejemplo, una baja).
+    asegurarContactoClienta: (telefono_seudonimo) =>
+      resultado(async () => {
+        const item = { ...claves.contacto(telefono_seudonimo), telefono_seudonimo, condicion: 'activa', creado_en: ahoraColombia() };
+        return (await tabla.put(item, { siNoExiste: true })) ? 'creado' : 'existente';
+      }),
+
+    buscarContactoClienta: (telefono_seudonimo) =>
+      resultado(async () => sinClaves(await tabla.get(claves.contacto(telefono_seudonimo)))),
+
     leerConfigCanalEmulado: () => resultado(async () => sinClaves(await tabla.get(claves.configCanalEmulado()))),
   };
 }

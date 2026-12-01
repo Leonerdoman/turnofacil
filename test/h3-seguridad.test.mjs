@@ -67,7 +67,7 @@ test('solo la dueña recibe rechazos: un desconocido o una clienta no reciben re
   const { escribir, enviados } = await armar();
   for (const tel of ['+573000000901', '+573000000101']) {
     const r = await escribir(tel, 'Cita: Laura Gómez, 3000000101, 15/03/2105, 3:00 pm');
-    assert.equal(r.valor.clasificacion, 'no_duena');
+    assert.equal(r.valor.clasificacion, 'desconocido');
     assert.equal((await enviados(tel)).length, 0);
   }
   assert.equal((await enviados(A)).length, 0);

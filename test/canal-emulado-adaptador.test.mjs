@@ -88,7 +88,7 @@ test('Procesador: la dueña recibe R-06 con los tres ejemplos', async () => {
 test('Procesador: otro número no recibe nada; mismo mensaje_id se procesa una vez', async () => {
   const { procesador, almacen } = await armar();
   const r = await procesador.procesar(entrante('+573000000901', 'Vista'));
-  assert.equal(r.valor.clasificacion, 'no_duena');
+  assert.equal(r.valor.clasificacion, 'desconocido');
   assert.deepEqual((await almacen.listarEnvios({ destino: '+573000000901' })).valor, []);
   await procesador.procesar(entrante('+573000000001', 'Hola', 'emu.2'));
   const repetido = await procesador.procesar(entrante('+573000000001', 'Hola', 'emu.2'));
