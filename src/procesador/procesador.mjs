@@ -2,11 +2,14 @@ import { armarRespuesta, respuestaDeRechazo } from './respuestas.mjs';
 import { detectarComando } from '../interprete/comando.mjs';
 import { interpretarRegistrar } from '../interprete/registrar.mjs';
 import { interpretarVista } from '../interprete/vista.mjs';
-import { diaTexto, horaTexto, hoyColombia } from '../interprete/fecha-hora.mjs';
+import { diaTexto, horaTexto, hoyColombia, armarInicio, textoHoraAmbigua } from '../interprete/fecha-hora.mjs';
+import { leerAclaracion } from '../interprete/aclaracion.mjs';
+import { ahoraColombia } from '../comun/hora.mjs';
 import { registrarCita } from '../dominio/cita.mjs';
 import { seudonimo } from '../comun/seudonimo.mjs';
 
 const LENTA_MS = 10000;
+const VENCE_ACLARACION_MS = 30 * 60 * 1000;
 const sinMetricas = { publicar() {} };
 // Listas de la vista (api-contract § 3.1.3). cancelada_duena no aparece (RB-10).
 const CONFIRMADAS = ['confirmada', 'confirmada_cerrada'];
@@ -40,59 +43,110 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
     return envio;
   }
 
-  async function registrar(mensaje, salon, inicio) {
-    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
-    log.info('comando_interpretado', { ...base, tipo: 'registrar' });
-    const ahora = reloj();
-    const interpretado = interpretarRegistrar(mensaje.texto, hoyColombia(ahora));
-    // El salon_id sale solo del remitente; el intérprete no lee ningún identificador de salón.
-    const armado = interpretado.ok
-      ? registrarCita({ datos: interpretado.datos, salon_id: salon.salon_id, ahora })
-      : interpretado;
-    let motivo = armado.ok ? null : armado.motivo;
-    let fecha = {};
-    if (motivo === 'fecha_pasada') fecha = { dia_texto: diaTexto(armado.inicio), hora_texto: horaTexto(armado.inicio) };
-    if (motivo === 'dato_faltante') fecha = { dato_faltante: armado.dato_faltante };
+  async function falloGuardado(mensaje, salon, operacion, error, inicio, extra = {}) {
+    log.error('fallo_guardado', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, ...extra, operacion, error_tipo: error.codigo, resultado: 'error_al_guardar' });
+    metricas.publicar('FallosGuardado', 1);
+    const envio = await responder(mensaje, salon, 'R-07', {}, null, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: 'error_al_guardar' } };
+  }
 
-    if (armado.ok) {
-      const { cita } = armado;
-      const guardado = await repo.guardarCita(cita, { telefono_seudonimo: seudonimo(cita.telefono, claveSeudonimo()) });
-      if (!guardado.ok) {
-        log.error('fallo_guardado', { ...base, operacion: 'registrar', error_tipo: guardado.error.codigo, resultado: 'error_al_guardar' });
-        metricas.publicar('FallosGuardado', 1);
-        const envio = await responder(mensaje, salon, 'R-07', {}, null, inicio);
-        if (!envio.ok) return fallo(envio, mensaje);
-        return { ok: true, valor: { clasificacion: 'duena', resultado: 'error_al_guardar' } };
-      }
-      if (guardado.valor === 'ok') {
-        const evento = await repo.agregarEvento({
-          tipo: 'CitaRegistrada', version: 1, salon_id: salon.salon_id, cita_id: cita.cita_id,
-          causado_por: mensaje.mensaje_id, clave_idempotencia: `CitaRegistrada:${mensaje.mensaje_id}`,
-          datos: { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados: [] },
-        });
-        if (evento.ok) log.info('CitaRegistrada', { ...base, cita_id: cita.cita_id });
-        else {
-          // La cita ya existe: se confirma igual (OQ-H2-7).
-          log.error('fallo_guardado', { ...base, cita_id: cita.cita_id, operacion: 'evento_cita_registrada', error_tipo: evento.error.codigo });
-          metricas.publicar('FallosGuardado', 1);
-        }
-        const variables = { clienta: cita.nombre_clienta, servicio: cita.servicio, dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
-        const envio = await responder(mensaje, salon, 'R-01', variables, cita.cita_id, inicio);
-        if (!envio.ok) return fallo(envio, mensaje);
-        return { ok: true, valor: { clasificacion: 'duena', resultado: 'guardada', cita_id: cita.cita_id } };
-      }
-      motivo = 'duplicada';
-      fecha = { dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
-    }
-
+  async function rechazar(mensaje, salon, motivo, fecha, inicio) {
     // El dato faltante es un nombre interno, no un dato personal (ADR-007).
-    const detalle = motivo === 'dato_faltante' ? { dato_faltante: armado.dato_faltante } : {};
-    log.info('RegistroRechazado', { ...base, motivo, ...detalle, resultado: `rechazado:${motivo}` });
+    const detalle = motivo === 'dato_faltante' ? { dato_faltante: fecha.dato_faltante } : {};
+    log.info('RegistroRechazado', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, motivo, ...detalle, resultado: `rechazado:${motivo}` });
     metricas.publicar('RegistrosRechazados', 1, 'Count');
     const { codigo, variables } = respuestaDeRechazo(motivo, fecha);
     const envio = await responder(mensaje, salon, codigo, variables, null, inicio);
     if (!envio.ok) return fallo(envio, mensaje);
     return { ok: true, valor: { clasificacion: 'duena', resultado: `rechazado:${motivo}` } };
+  }
+
+  // Desde datos ya leídos (registro directo o tras la aclaración): fecha futura → duplicada → guardar.
+  async function completarRegistro(mensaje, salon, datos, inicio) {
+    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
+    // El salon_id sale solo del remitente; el intérprete no lee ningún identificador de salón.
+    const armado = registrarCita({ datos, salon_id: salon.salon_id, ahora: reloj() });
+    if (!armado.ok) {
+      const fecha = armado.motivo === 'fecha_pasada' ? { dia_texto: diaTexto(armado.inicio), hora_texto: horaTexto(armado.inicio) } : {};
+      return rechazar(mensaje, salon, armado.motivo, fecha, inicio);
+    }
+    const { cita } = armado;
+    const guardado = await repo.guardarCita(cita, { telefono_seudonimo: seudonimo(cita.telefono, claveSeudonimo()) });
+    if (!guardado.ok) return falloGuardado(mensaje, salon, 'registrar', guardado.error, inicio);
+    if (guardado.valor !== 'ok') {
+      return rechazar(mensaje, salon, 'duplicada', { dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) }, inicio);
+    }
+    const evento = await repo.agregarEvento({
+      tipo: 'CitaRegistrada', version: 1, salon_id: salon.salon_id, cita_id: cita.cita_id,
+      causado_por: mensaje.mensaje_id, clave_idempotencia: `CitaRegistrada:${mensaje.mensaje_id}`,
+      datos: { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados: [] },
+    });
+    if (evento.ok) log.info('CitaRegistrada', { ...base, cita_id: cita.cita_id });
+    else {
+      // La cita ya existe: se confirma igual (OQ-H2-7).
+      log.error('fallo_guardado', { ...base, cita_id: cita.cita_id, operacion: 'evento_cita_registrada', error_tipo: evento.error.codigo });
+      metricas.publicar('FallosGuardado', 1);
+    }
+    const variables = { clienta: cita.nombre_clienta, servicio: cita.servicio, dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
+    const envio = await responder(mensaje, salon, 'R-01', variables, cita.cita_id, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: 'guardada', cita_id: cita.cita_id } };
+  }
+
+  async function preguntarHora(mensaje, salon, hora, inicio) {
+    const envio = await responder(mensaje, salon, 'R-13', { hora: textoHoraAmbigua(hora) }, null, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: 'pendiente_aclaracion' } };
+  }
+
+  async function registrar(mensaje, salon, inicio) {
+    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
+    log.info('comando_interpretado', { ...base, tipo: 'registrar' });
+    const ahora = reloj();
+    const interpretado = interpretarRegistrar(mensaje.texto, hoyColombia(ahora));
+    if (interpretado.ok) return completarRegistro(mensaje, salon, interpretado.datos, inicio);
+    if (interpretado.motivo !== 'hora_ambigua') {
+      return rechazar(mensaje, salon, interpretado.motivo, { dato_faltante: interpretado.dato_faltante }, inicio);
+    }
+    // La cita todavía no existe: se guarda la aclaración y se pregunta (api-contract § 3.1.1.1).
+    const { datos, hora } = interpretado;
+    const guardada = await repo.guardarAclaracion({
+      salon_id: salon.salon_id, ...datos, hora_ambigua: hora.h, minutos: hora.mm,
+      mensaje_origen: mensaje.mensaje_id, creada_en: ahoraColombia(ahora),
+      vence_en: ahoraColombia(new Date(ahora.getTime() + VENCE_ACLARACION_MS)),
+    });
+    if (!guardada.ok) return falloGuardado(mensaje, salon, 'guardar_aclaracion', guardada.error, inicio);
+    log.info('AclaracionPedida', { ...base, hora_ambigua: hora.h, resultado: 'pendiente_aclaracion' });
+    return preguntarHora(mensaje, salon, hora, inicio);
+  }
+
+  // Mensaje de la dueña con una aclaración pendiente. Devuelve null si hay que seguir como si no la hubiera.
+  async function atenderAclaracion(mensaje, salon, pendiente, comando, inicio) {
+    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
+    const descartar = async (motivo) => {
+      const cierre = await repo.cerrarAclaracion(salon.salon_id, motivo);
+      if (!cierre.ok) log.error('fallo_guardado', { ...base, operacion: 'cerrar_aclaracion', error_tipo: cierre.error.codigo });
+      log.info('AclaracionDescartada', { ...base, motivo });
+      return null;
+    };
+    if (reloj().getTime() > Date.parse(pendiente.vence_en)) return descartar('vencida');
+    if (comando !== null) return descartar('otro_comando');
+
+    const hora = { h: pendiente.hora_ambigua, mm: pendiente.minutos };
+    const lectura = leerAclaracion(mensaje.texto, hora);
+    if (!lectura) {
+      log.info('AclaracionRepetida', base);
+      return preguntarHora(mensaje, salon, hora, inicio);
+    }
+    log.info('AclaracionResuelta', { ...base, respuesta: lectura.respuesta, mensaje_origen: pendiente.mensaje_origen });
+    const { nombre_clienta, telefono, servicio, fecha } = pendiente;
+    const datos = { nombre_clienta, telefono, servicio, inicio: armarInicio(fecha, lectura) };
+    // La cita se guarda antes de cerrar: si el cierre falla, un segundo "noche" da R-05 (Inv-CIT-04).
+    const r = await completarRegistro(mensaje, salon, datos, inicio);
+    const cierre = await repo.cerrarAclaracion(salon.salon_id, 'resuelta');
+    if (!cierre.ok) log.error('fallo_guardado', { ...base, operacion: 'cerrar_aclaracion', error_tipo: cierre.error.codigo });
+    return r;
   }
 
   async function vista(mensaje, salon, inicio) {
@@ -140,6 +194,13 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
 
       log.info('remitente_clasificado', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, remitente: 'duena' });
       const comando = detectarComando(mensaje.texto);
+      // La aclaración se lee solo con el salon_id del remitente (ADR-006).
+      const pendiente = await repo.leerAclaracion(salon.salon_id);
+      if (!pendiente.ok) return falloGuardado(mensaje, salon, 'leer_aclaracion', pendiente.error, inicio);
+      if (pendiente.valor) {
+        const r = await atenderAclaracion(mensaje, salon, pendiente.valor, comando, inicio);
+        if (r) return r;
+      }
       if (comando === 'registrar') return registrar(mensaje, salon, inicio);
       if (comando === 'vista') return vista(mensaje, salon, inicio);
 

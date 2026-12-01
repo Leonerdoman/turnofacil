@@ -72,6 +72,29 @@ export function crearRepositorio({ tabla }) {
     listarEventos: (salonId) =>
       resultado(async () => (await tabla.query({ pk: claves.auditoriaPk(salonId) })).map(sinClaves)),
 
+    // Aclaración de hora pendiente (api-contract § 3.1.1.1): una por salón; la nueva reemplaza a la anterior.
+    guardarAclaracion: (aclaracion) =>
+      resultado(async () => {
+        await tabla.put({ ...claves.aclaracion(aclaracion.salon_id), ...aclaracion, estado: 'pendiente' });
+        return null;
+      }),
+
+    // El vencimiento lo decide el Procesador con su reloj; aquí solo se filtra lo cerrado.
+    leerAclaracion: (salonId) =>
+      resultado(async () => {
+        const item = await tabla.get(claves.aclaracion(salonId));
+        if (!item || item.estado !== 'pendiente') return null;
+        const { pk, sk, ...resto } = item;
+        return resto;
+      }),
+
+    // Se reescribe sin datos personales (security-design § 6.3); el rol no borra ítems.
+    cerrarAclaracion: (salonId, motivo) =>
+      resultado(async () => {
+        await tabla.put({ ...claves.aclaracion(salonId), salon_id: salonId, estado: 'cerrada', motivo, cerrada_en: ahoraColombia() });
+        return null;
+      }),
+
     leerConfigCanalEmulado: () => resultado(async () => sinClaves(await tabla.get(claves.configCanalEmulado()))),
   };
 }

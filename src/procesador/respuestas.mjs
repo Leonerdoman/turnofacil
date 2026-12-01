@@ -10,6 +10,7 @@ export const TEXTOS = {
   'R-10': 'Citas del {dia_texto}\n\nConfirmadas:\n{lista_confirmadas}\n\nSin confirmar:\n{lista_sin_confirmar}',
   'R-11': 'No tienes citas el {dia_texto}.',
   'R-12': 'No entendí el día. Escribe Vista para mañana o Vista 28/11 para otro día.',
+  'R-13': '¿A las {hora} de la mañana o de la noche? Responde mañana o noche y guardo la cita.',
   'R-07': 'No pude guardar el cambio por un problema nuestro. Por favor repite el mensaje.',
 };
 
@@ -30,7 +31,7 @@ export const NOMBRE_DATO = {
   hora: 'la hora',
 };
 
-// Respuesta a un registro rechazado (api-contract § 3.2). La hora ambigua sigue en R-06 hasta H4 (R-13).
+// Respuesta a un registro rechazado (api-contract § 3.2). La hora ambigua no es un rechazo: pregunta con R-13 (H4).
 export function respuestaDeRechazo(motivo, { dato_faltante, dia_texto, hora_texto } = {}) {
   if (motivo === 'dato_faltante' && NOMBRE_DATO[dato_faltante]) return { codigo: 'R-02', variables: { dato_faltante: NOMBRE_DATO[dato_faltante] } };
   if (motivo === 'telefono_invalido') return { codigo: 'R-03', variables: {} };

@@ -45,7 +45,13 @@ export function interpretarRegistrar(texto, hoy) {
   const telefono = normalizarTelefono(visto.telefono[0]);
   if (!telefono) return { ok: false, motivo: 'telefono_invalido' };
   const hora = visto.hora[0];
-  if (hora.ambigua !== undefined) return { ok: false, motivo: 'hora_ambigua', hora: hora.ambigua };
+  // Conserva los datos ya validados para completar el registro tras la aclaración (§ 3.1.1.1).
+  if (hora.ambigua !== undefined) {
+    return {
+      ok: false, motivo: 'hora_ambigua', hora: { h: hora.ambigua, mm: hora.mm },
+      datos: { nombre_clienta: clienta, telefono, servicio, fecha: visto.dia[0] },
+    };
+  }
 
   return { ok: true, datos: { nombre_clienta: clienta, telefono, servicio, inicio: armarInicio(visto.dia[0], hora) } };
 }

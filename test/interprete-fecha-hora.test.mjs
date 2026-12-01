@@ -45,7 +45,7 @@ test('leerHora: sin a. m. ni p. m. (regla de la hora)', () => {
   assert.deepEqual(leerHora('10:30'), { hh: 10, mm: 30 });
   assert.deepEqual(leerHora('11'), { hh: 11, mm: 0 });
   assert.deepEqual(leerHora('0:30'), { hh: 0, mm: 30 });
-  for (const h of ['7', '8', '9', '8:30']) assert.deepEqual(leerHora(h), { ambigua: Number(h.split(':')[0]) }, h);
+  for (const h of ['7', '8', '9', '8:30']) assert.deepEqual(leerHora(h), { ambigua: Number(h.split(':')[0]), mm: Number(h.split(':')[1] ?? 0) }, h);
   assert.equal(leerHora('25:00'), null);
   assert.equal(leerHora('3:75'), null);
   assert.equal(leerHora('13 pm'), null);

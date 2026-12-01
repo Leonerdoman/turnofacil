@@ -45,7 +45,7 @@ export function leerDia(texto, hoy) {
   return f ? { fecha: f } : null;
 }
 
-// {hh, mm} | {ambigua: h} cuando puede ser de mañana o de noche (7, 8, 9) | null
+// {hh, mm} | {ambigua: h, mm} cuando puede ser de mañana o de noche (7, 8, 9) | null
 export function leerHora(texto) {
   const m = /^(\d{1,2})(?::(\d{2}))?\s*(?:h|([ap])\.?\s?m\.?)?$/.exec(texto.trim());
   if (!m) return null;
@@ -58,10 +58,13 @@ export function leerHora(texto) {
     return { hh, mm };
   }
   if (hh > 23) return null;
-  if (hh >= 7 && hh <= 9) return { ambigua: hh };
+  if (hh >= 7 && hh <= 9) return { ambigua: hh, mm };
   if (hh >= 1 && hh <= 6) hh += 12;
   return { hh, mm };
 }
+
+// Valor de {hora} en R-13: '8' u '8:30' (solo dígitos y ':').
+export const textoHoraAmbigua = ({ h, mm }) => (mm ? `${h}:${dos(mm)}` : String(h));
 
 export const armarInicio = (fecha, { hh, mm }) => `${fecha}T${dos(hh)}:${dos(mm)}:00-05:00`;
 

@@ -101,3 +101,27 @@ test('clave de la cita sin teléfono ni nombre, y error_almacen al guardar', asy
   tabla.fallar = true;
   assert.equal((await repo.guardarCita({ ...c, cita_id: 'c2' }, { telefono_seudonimo: 'otro' })).error.codigo, 'error_almacen');
 });
+
+test('aclaración pendiente: guardar, reemplazar, cerrar sin datos personales y aislada por salón', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorio({ tabla });
+  const base = { salon_id: 'S1', nombre_clienta: 'Laura', telefono: '+573000000101', servicio: 'tinte', fecha: '2105-03-15', hora_ambigua: 8, minutos: 0, mensaje_origen: 'emu.1', creada_en: '2026-12-01T10:00:00.000-05:00', vence_en: '2026-12-01T10:30:00.000-05:00' };
+  assert.equal((await repo.leerAclaracion('S1')).valor, null);
+  assert.equal((await repo.guardarAclaracion(base)).ok, true);
+  const leida = (await repo.leerAclaracion('S1')).valor;
+  assert.equal(leida.nombre_clienta, 'Laura');
+  assert.equal(leida.vence_en, base.vence_en);
+  assert.equal(leida.estado, 'pendiente');
+  await repo.guardarAclaracion({ ...base, nombre_clienta: 'Ana', hora_ambigua: 9 });
+  assert.equal((await repo.leerAclaracion('S1')).valor.nombre_clienta, 'Ana');
+  assert.equal((await repo.leerAclaracion('S2')).valor, null);
+  assert.equal((await repo.cerrarAclaracion('S1', 'resuelta')).ok, true);
+  assert.equal((await repo.leerAclaracion('S1')).valor, null);
+  const item = tabla.items.get('SALON#S1\u0000ACLARACION');
+  assert.equal(item.motivo, 'resuelta');
+  for (const k of ['nombre_clienta', 'telefono', 'servicio', 'fecha', 'hora_ambigua']) assert.equal(k in item, false, k);
+  assert.ok(!/3000000101|Laura|Ana/.test(item.pk + item.sk));
+  tabla.fallar = true;
+  assert.equal((await repo.leerAclaracion('S1')).error.codigo, 'error_almacen');
+  assert.equal((await repo.guardarAclaracion(base)).error.codigo, 'error_almacen');
+});

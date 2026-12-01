@@ -126,7 +126,7 @@ test('cita repetida: no se guarda otra y la dueña recibe R-05', async () => {
   assert.equal(r05.cita_id, null);
 });
 
-test('rechazos (H3): no se guarda nada y cada motivo tiene su respuesta; la hora ambigua sigue en R-06 hasta H4', async () => {
+test('rechazos (H3): no se guarda nada y cada motivo tiene su respuesta; la hora ambigua pregunta con R-13 (H4)', async () => {
   const { handler, repo } = armarH2();
   const id = await salonId(handler);
   await escribir(handler, 'Cita: Laura, 3001234567, tinte, 15/03/2105, 3pm');
@@ -137,7 +137,7 @@ test('rechazos (H3): no se guarda nada y cada motivo tiene su respuesta; la hora
   }
   assert.equal((await repo.listarCitas(id)).valor.length, 1);
   const codigos = (await enviados(handler)).map((m) => m.codigo);
-  assert.deepEqual([...codigos].sort(), ['R-01', 'R-02', 'R-03', 'R-04', 'R-05', 'R-06']);
+  assert.deepEqual([...codigos].sort(), ['R-01', 'R-02', 'R-03', 'R-04', 'R-05', 'R-13']);
   assert.equal(codigos.filter((c) => c === 'R-05').length, 1);
   assert.equal(codigos.filter((c) => c === 'R-01').length, 1);
 });

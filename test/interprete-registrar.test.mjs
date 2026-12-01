@@ -47,7 +47,10 @@ test('motivos de rechazo', () => {
   assert.deepEqual(interpretarRegistrar('Cita: Laura, 3001234567, 28/11, 3pm', HOY), { ok: false, motivo: 'dato_faltante', dato_faltante: 'servicio' });
   assert.deepEqual(interpretarRegistrar('Cita: Laura, 3001234567, tinte, 3pm', HOY), { ok: false, motivo: 'dato_faltante', dato_faltante: 'dia' });
   assert.deepEqual(interpretarRegistrar('Cita: Laura, 12345, tinte, 28/11, 3pm', HOY), { ok: false, motivo: 'telefono_invalido' });
-  assert.deepEqual(interpretarRegistrar('Cita: Laura, 3001234567, tinte, 28/11, 8', HOY), { ok: false, motivo: 'hora_ambigua', hora: 8 });
+  assert.deepEqual(interpretarRegistrar('Cita: Laura, 3001234567, tinte, 28/11, 8', HOY), {
+    ok: false, motivo: 'hora_ambigua', hora: { h: 8, mm: 0 },
+    datos: { nombre_clienta: 'Laura', telefono: '+573001234567', servicio: 'tinte', fecha: '2026-11-28' },
+  });
   assert.equal(interpretarRegistrar('Cita: Laura, 3001234567, tinte, 31/02, 3pm', HOY).motivo, 'dato_faltante');
 });
 
