@@ -56,7 +56,11 @@ export function crearRepositorio({ tabla }) {
         const ts = evento.ocurrido_en ?? ahoraColombia();
         const evento_id = evento.evento_id ?? nuevoUlid();
         const completo = { ...evento, evento_id, ocurrido_en: ts };
-        await tabla.put({ ...claves.auditoria(evento.salon_id, ts, evento_id), ...completo }, { siNoExiste: true });
+        // Sin cita ni salón (la baja es del teléfono): va al historial del contacto (H10).
+        const clave = !evento.cita_id && !evento.salon_id && evento.telefono_seudonimo
+          ? claves.eventoContacto(evento.telefono_seudonimo, ts, evento_id)
+          : claves.auditoria(evento.salon_id, ts, evento_id);
+        await tabla.put({ ...clave, ...completo }, { siNoExiste: true });
         return completo;
       }),
 
@@ -137,6 +141,25 @@ export function crearRepositorio({ tabla }) {
 
     buscarContactoClienta: (telefono_seudonimo) =>
       resultado(async () => sinClaves(await tabla.get(claves.contacto(telefono_seudonimo)))),
+
+    // Baja del contacto (api-contract § 4.2): nunca vuelve de dada_de_baja a activa. Los contactos de H5 no
+    // tienen version: se escriben sin condición; los mensajes de un mismo teléfono llegan en orden (ADR-009).
+    marcarBaja: (contacto) =>
+      resultado(async () => {
+        const clave = claves.contacto(contacto.telefono_seudonimo);
+        for (let intento = 1; intento <= 2; intento++) {
+          const actual = await tabla.get(clave);
+          if (actual?.condicion === 'dada_de_baja') return 'ya_dada_de_baja';
+          const version = (actual?.version ?? 0) + 1;
+          const condicion = !actual ? { siNoExiste: true } : actual.version !== undefined ? { siVersion: actual.version } : {};
+          if (await tabla.put({ ...clave, ...contacto, condicion: 'dada_de_baja', version }, condicion)) return 'marcada';
+        }
+        throw new Error('conflicto al marcar la baja');
+      }),
+
+    listarEventosDeContacto: (telefono_seudonimo) =>
+      resultado(async () =>
+        (await tabla.query({ pk: claves.contacto(telefono_seudonimo).pk, skDesde: 'EVT#' })).filter((i) => i.sk.startsWith('EVT#')).map(sinClaves)),
 
     buscarSalonPorId: (salonId) => resultado(async () => sinClaves(await tabla.get(claves.salon(salonId)))),
 

@@ -8,6 +8,7 @@ import { diaTexto, horaTexto, hoyColombia, armarInicio, textoHoraAmbigua } from 
 import { leerAclaracion } from '../interprete/aclaracion.mjs';
 import { ahoraColombia } from '../comun/hora.mjs';
 import { registrarCita, cancelarPorDuena } from '../dominio/cita.mjs';
+import { estaDadaDeBaja } from '../dominio/contacto.mjs';
 import { armarVista } from '../dominio/vista.mjs';
 import { seudonimo } from '../comun/seudonimo.mjs';
 import { crearProgramacion } from '../recordatorios/programar.mjs';
@@ -23,7 +24,7 @@ const sinMetricas = { publicar() {} };
 // Cualquier otro número → no responde. Nunca registra nombre, servicio, teléfono ni texto (ADR-007).
 export function crearProcesador({ repo, canal, log, reloj = () => new Date(), metricas = sinMetricas, claveSeudonimo = () => undefined, programador = programadorNulo }) {
   const programacion = crearProgramacion({ repo, programador, log, metricas });
-  const atenderRespuesta = crearAtenderRespuesta({ repo, log, metricas, reloj });
+  const atenderRespuesta = crearAtenderRespuesta({ repo, canal, log, metricas, reloj });
   function fallo(r, mensaje) {
     log.error('fallo_almacen', { correlacion_id: mensaje.mensaje_id, error_tipo: r.error.codigo, resultado: 'error' });
     return { ok: false, error: r.error };
@@ -71,14 +72,22 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
   // Desde datos ya leídos (registro directo o tras la aclaración): fecha futura → duplicada → guardar.
   async function completarRegistro(mensaje, salon, datos, inicio) {
     const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
+    // Condición de la clienta antes de guardar (RB-07). Si no se puede leer se toma como activa: el emisor
+    // vuelve a verificar antes de enviar (OQ-H10-7).
+    const telefono_seudonimo = datos?.telefono ? seudonimo(datos.telefono, claveSeudonimo()) : null;
+    let clienta_dada_de_baja = false;
+    if (telefono_seudonimo) {
+      const leido = await repo.buscarContactoClienta(telefono_seudonimo);
+      if (leido.ok) clienta_dada_de_baja = estaDadaDeBaja(leido.valor);
+      else log.warn('contacto_no_leido', { ...base, error_tipo: leido.error.codigo });
+    }
     // El salon_id sale solo del remitente; el intérprete no lee ningún identificador de salón.
-    const armado = registrarCita({ datos, salon_id: salon.salon_id, ahora: reloj() });
+    const armado = registrarCita({ datos, salon_id: salon.salon_id, ahora: reloj(), clienta_dada_de_baja });
     if (!armado.ok) {
       const fecha = armado.motivo === 'fecha_pasada' ? { dia_texto: diaTexto(armado.inicio), hora_texto: horaTexto(armado.inicio) } : {};
       return rechazar(mensaje, salon, armado.motivo, fecha, inicio);
     }
     const { cita } = armado;
-    const telefono_seudonimo = seudonimo(cita.telefono, claveSeudonimo());
     const guardado = await repo.guardarCita(cita, { telefono_seudonimo });
     if (!guardado.ok) return falloGuardado(mensaje, salon, 'registrar', guardado.error, inicio);
     if (guardado.valor !== 'ok') {
@@ -94,16 +103,17 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
     const evento = await repo.agregarEvento({
       tipo: 'CitaRegistrada', version: 1, salon_id: salon.salon_id, cita_id: cita.cita_id,
       causado_por: mensaje.mensaje_id, clave_idempotencia: `CitaRegistrada:${mensaje.mensaje_id}`,
-      datos: { inicio: cita.inicio, clienta_dada_de_baja: false, recordatorios_programados },
+      datos: { inicio: cita.inicio, clienta_dada_de_baja, recordatorios_programados },
     });
-    if (evento.ok) log.info('CitaRegistrada', { ...base, cita_id: cita.cita_id });
+    const codigo = clienta_dada_de_baja ? 'R-01b' : 'R-01';
+    if (evento.ok) log.info('CitaRegistrada', { ...base, cita_id: cita.cita_id, clienta_dada_de_baja, codigo_respuesta: codigo });
     else {
       // La cita ya existe: se confirma igual (OQ-H2-7).
       log.error('fallo_guardado', { ...base, cita_id: cita.cita_id, operacion: 'evento_cita_registrada', error_tipo: evento.error.codigo });
       metricas.publicar('FallosGuardado', 1);
     }
     const variables = { clienta: cita.nombre_clienta, servicio: cita.servicio, dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
-    const envio = await responder(mensaje, salon, 'R-01', variables, cita.cita_id, inicio);
+    const envio = await responder(mensaje, salon, codigo, variables, cita.cita_id, inicio);
     if (!envio.ok) return fallo(envio, mensaje);
     return { ok: true, valor: { clasificacion: 'duena', resultado: 'guardada', cita_id: cita.cita_id } };
   }

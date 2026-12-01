@@ -71,7 +71,8 @@ export function cerrar({ cita, ahora }) {
 // Motivo de CitaQuedoSinConfirmar (events.md § 2.1).
 export function motivoSinConfirmar({ recordatorios = [], clienta_dada_de_baja_al_registrar = false }) {
   const salio = recordatorios.some((r) => r.estado === 'enviado' || r.estado === 'enviado_tarde');
-  if (clienta_dada_de_baja_al_registrar && !salio) return 'baja';
+  // Baja: no salió ninguno y estaba dada de baja al registrar o se dio de baja después (OQ-H10-6).
+  if (!salio && (clienta_dada_de_baja_al_registrar || recordatorios.some((r) => r.estado === 'omitido_por_baja'))) return 'baja';
   const fallidos = ['no_entregable', 'no_entregado', 'incumplido'];
   if (recordatorios.length > 0 && recordatorios.every((r) => fallidos.includes(r.estado))) return 'no_entregable';
   return 'sin_respuesta';

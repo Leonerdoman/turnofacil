@@ -7,6 +7,8 @@ export const claves = {
   cita: (salonId, inicio, seudonimo) => ({ pk: `SALON#${salonId}`, sk: `CITA#${inicio}#${seudonimo}` }),
   aclaracion: (salonId) => ({ pk: `SALON#${salonId}`, sk: 'ACLARACION' }),
   contacto: (seudonimo) => ({ pk: `CONTACTO#${seudonimo}`, sk: 'CONTACTO' }),
+  // H10: historial del contacto (eventos sin cita ni salón, como ClientaDadaDeBaja).
+  eventoContacto: (seudonimo, ts, eventoId) => ({ pk: `CONTACTO#${seudonimo}`, sk: `EVT#${ts}#${eventoId}` }),
   // H8: llegar a la cita solo con su id, sus recordatorios y la agenda del vigilante (OQ-H8-3).
   citaRef: (citaId) => ({ pk: `CITAID#${citaId}`, sk: 'CITA' }),
   recordatorio: (citaId, tipo) => ({ pk: `CITAID#${citaId}`, sk: `REC#${tipo}` }),

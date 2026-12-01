@@ -105,3 +105,10 @@ test('H9 · motivoSinConfirmar', () => {
   assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'no_entregable' }, { estado: 'incumplido' }] }), 'no_entregable');
   assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'omitido_por_baja' }], clienta_dada_de_baja_al_registrar: true }), 'baja');
 });
+
+test('H10 · motivoSinConfirmar con la baja completa (OQ-H10-6)', () => {
+  assert.equal(motivoSinConfirmar({ recordatorios: [], clienta_dada_de_baja_al_registrar: true }), 'baja');
+  assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'omitido_por_baja' }, { estado: 'omitido_por_baja' }] }), 'baja');
+  assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'enviado' }, { estado: 'omitido_por_baja' }] }), 'sin_respuesta');
+  assert.equal(motivoSinConfirmar({ recordatorios: [{ estado: 'no_entregable' }, { estado: 'no_entregable' }] }), 'no_entregable');
+});

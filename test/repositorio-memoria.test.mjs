@@ -227,3 +227,41 @@ test('H9 · cierres vencidos respetan el margen, el cambio de día y el estado',
   assert.equal((await repo.listarCierresVencidos({ ahora: new Date() })).error.codigo, 'error_almacen');
   assert.equal((await repo.guardarRespuesta({ mensaje_id: 'x', cita_id: 'A', recibida_en: 'x' })).ok, false);
 });
+
+test('H10 memoria: marcarBaja marca, no repite, crea si falta y asegurar no la pisa', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorioMemoria(tabla);
+  await repo.asegurarContactoClienta('s1');
+  const activa = (await repo.buscarContactoClienta('s1')).valor;
+  const baja = { ...activa, condicion: 'dada_de_baja', dada_de_baja_en: 'T1' };
+  assert.equal((await repo.marcarBaja(baja)).valor, 'marcada');
+  assert.equal((await repo.marcarBaja({ ...baja, dada_de_baja_en: 'T2' })).valor, 'ya_dada_de_baja');
+  const leida = (await repo.buscarContactoClienta('s1')).valor;
+  assert.equal(leida.condicion, 'dada_de_baja');
+  assert.equal(leida.dada_de_baja_en, 'T1');
+  assert.equal((await repo.asegurarContactoClienta('s1')).valor, 'existente');
+  assert.equal((await repo.buscarContactoClienta('s1')).valor.condicion, 'dada_de_baja');
+
+  assert.equal((await repo.marcarBaja({ telefono_seudonimo: 's2', condicion: 'dada_de_baja', dada_de_baja_en: 'T3', creado_en: 'T3' })).valor, 'marcada');
+  assert.equal((await repo.buscarContactoClienta('s2')).valor.condicion, 'dada_de_baja');
+
+  // Un contacto de H5 sin version también se marca.
+  await tabla.put({ pk: 'CONTACTO#s3', sk: 'CONTACTO', telefono_seudonimo: 's3', condicion: 'activa', creado_en: 'T0' });
+  assert.equal((await repo.marcarBaja({ telefono_seudonimo: 's3', condicion: 'dada_de_baja', dada_de_baja_en: 'T4', creado_en: 'T0' })).valor, 'marcada');
+  assert.equal((await repo.buscarContactoClienta('s3')).valor.dada_de_baja_en, 'T4');
+
+  tabla.fallar = true;
+  assert.equal((await repo.marcarBaja(baja)).error.codigo, 'error_almacen');
+});
+
+test('H10 memoria: un evento sin cita queda en el historial del contacto, una sola vez', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorioMemoria(tabla);
+  const e = { tipo: 'ClientaDadaDeBaja', version: 1, salon_id: null, cita_id: null, telefono_seudonimo: 's1', causado_por: 'm1', clave_idempotencia: 'ClientaDadaDeBaja:m1', evento_id: 'E1', ocurrido_en: 'T1', datos: { telefono_seudonimo: 's1' } };
+  assert.equal((await repo.agregarEvento(e)).ok, true);
+  await repo.agregarEvento(e);
+  const lista = (await repo.listarEventosDeContacto('s1')).valor;
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].tipo, 'ClientaDadaDeBaja');
+  assert.equal([...tabla.items.keys()].some((k) => k.startsWith('AUDITORIA#null')), false);
+});

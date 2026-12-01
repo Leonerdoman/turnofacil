@@ -6,7 +6,8 @@ import { nombreTarea, nombreCierre } from './programador.mjs';
 export function crearProgramacion({ repo, programador, log, metricas }) {
   async function programarRecordatorios({ cita, telefono_seudonimo, ahora, correlacion_id }) {
     const base = { correlacion_id, salon_id: cita.salon_id, cita_id: cita.cita_id };
-    const horas = horasDeRecordatorio({ inicio: cita.inicio, ahora });
+    // Clienta dada de baja al registrar: sin recordatorios ni tareas, pero sí cierre (RB-07, H10).
+    const horas = cita.clienta_dada_de_baja_al_registrar ? [] : horasDeRecordatorio({ inicio: cita.inicio, ahora });
     // La referencia se guarda siempre: el cierre llega a la cita por su id aunque no haya recordatorios (H9).
     const ref = await repo.guardarReferenciaCita({ cita_id: cita.cita_id, salon_id: cita.salon_id, inicio: cita.inicio, telefono_seudonimo });
     await programarCierre({ cita, ref, base });

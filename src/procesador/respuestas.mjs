@@ -1,6 +1,7 @@
 // Catálogo de respuestas a la dueña (api-contract § 3.2). Cada historia agrega sus códigos.
 export const TEXTOS = {
   'R-01': 'Listo ✅ Cita guardada: {clienta} · {servicio} · {dia_texto} · {hora_texto}. Le enviaremos los recordatorios.',
+  'R-01b': 'Listo ✅ Cita guardada: {clienta} · {servicio} · {dia_texto} · {hora_texto}. Ojo: esta clienta pidió no recibir mensajes, así que no le enviaremos recordatorios.',
   'R-02': 'No pude guardar la cita: falta {dato_faltante}. Escríbela así: Cita: Laura Gómez, 3001234567, tinte, 28/11, 3:00 pm',
   'R-03': 'No pude guardar la cita: el teléfono debe tener 10 dígitos y empezar por 3. Ejemplo: 3001234567',
   'R-04': 'No pude guardar la cita: {dia_texto} a las {hora_texto} ya pasó. Revisa el día y la hora.',
@@ -15,6 +16,8 @@ export const TEXTOS = {
   'R-12': 'No entendí el día. Escribe Vista para mañana o Vista 28/11 para otro día.',
   'R-13': '¿A las {hora} de la mañana o de la noche? Responde mañana o noche y guardo la cita.',
   'R-07': 'No pude guardar el cambio por un problema nuestro. Por favor repite el mensaje.',
+  // A la clienta (api-contract § 3.3). Borrador sujeto a la validación legal (OQ-H10-11).
+  'R-20': 'Listo, no te enviaremos más recordatorios de ningún salón que use TurnoFácil.',
 };
 
 export function armarRespuesta(codigo, variables = {}) {
