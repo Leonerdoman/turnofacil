@@ -1,6 +1,6 @@
 # Plan ejecutable · H1 · Canal de WhatsApp emulado para el piloto de prueba
 
-**Date:** 2026-11-26 (revisión del plan del 2026-11-25 tras la compuerta de aceptación)
+**Date:** 2026-12-01 (revisión de los planes del 2026-11-25 y 2026-11-26; la última compuerta de aceptación pasó, ver `.build/ultima-compuerta.md`)
 **Story:** docs/stories.md § H1
 **Estimación:** 5 puntos (historia técnica, sin RF propio)
 **Generado con:** tech-emergentes-story-to-plan · etapa 91 · sin preguntas a la persona (los datos faltantes se resolvieron con la opción más simple y quedan en § 5)
@@ -12,6 +12,7 @@
 - H1 deja funcionando las tres rutas de prueba (`POST /prueba/canal-emulado/mensajes`, `GET /prueba/canal-emulado/mensajes-enviados`, `GET /prueba/canal-emulado/salon-de-prueba`), el adaptador emulado del puerto `CanalWhatsApp`, el salón de prueba sembrado y un Procesador mínimo que clasifica al remitente por número.
 - El ambiente real es **la plantilla fija** (CLAUDE.md, `.build/reglas.md`, docs/ambiente-base.md): **una** API HTTP → **una** función Node.js 22 en `.mjs` sin compilar → **una** tabla DynamoDB (`pk`, `sk`). No hay cola FIFO, Secrets Manager, EventBridge ni variables propias, y `infra/` no se puede cambiar. El plan respeta el contrato (§ 10) en todo lo observable desde afuera y adapta por dentro lo que el contrato describía con varias piezas. Cada adaptación está en § 5 como `[ADAPTACIÓN PLANTILLA]`.
 - **AC-4 (sin la clave de prueba no entra nada) se cubre solo con pruebas automatizadas** (S-TEST-2): las comprobaciones tras el despliegue siempre mandan la clave. AC-1, AC-2, AC-3 y AC-5 se comprueban además en el ambiente desplegado.
+- **Cambio de esta revisión (2026-12-01) · verificación técnica de producción solo con pruebas automatizadas (VT-PROD).** Hay dos condiciones que solo se ven en el ambiente real: que las rutas `/prueba/canal-emulado/…` no existan y que el sistema real no arranque con el canal emulado. Las comprobaciones tras el despliegue corren solo en el ambiente de prueba, así que no pueden verlas. Las cubre la nueva subtarea S-TEST-3, que simula el ambiente real con `ENTORNO=produccion` y corre en la compuerta de pruebas antes de desplegar. Si falla, no se despliega. No se agrega ninguna comprobación tras el despliegue.
 - **Cambio de esta revisión (S-SEC-1, OQ-H1-3).** La última compuerta de aceptación (`.build/ultima-compuerta.md`) dio 401 `clave_invalida` en todas las rutas: el comprobador es la "sesión de prueba", pero al API no le llega ningún `X-Clave-Prueba` (los encabezados recibidos fueron solo `accept-encoding, content-length, content-type, host, user-agent, x-amzn-trace-id, x-forwarded-*`). Ahora, **sin clave configurada en el ambiente, las rutas de prueba no exigen el encabezado**. **Con clave configurada, la exigen y la comparan** en tiempo constante: ese es el caso que prueba AC-4. En producción las rutas siguen sin existir.
 
 ---
@@ -404,10 +405,58 @@ risk: medium
 | Clave configurada < 32 bytes | Las rutas de prueba responden 404 como si no existieran (falla cerrada) |
 | Sin clave configurada (modo `abierto`) | Un POST como dueña "Hola" **sin** encabezado → 202 y respuesta `R-06` guardada (reproduce la compuerta de aceptación); se registra una sola vez `clave_no_configurada` en WARN; con `ENTORNO=produccion` sigue dando 404 |
 | Detalle del 401 | En modo `estricto`, el cuerpo del 401 no contiene nombres ni valores de encabezados |
-| Segunda barrera de producción | `elegirCanal({ENTORNO:'produccion', CANAL_WHATSAPP:'emulado'})` lanza error y `crearHandler` no arranca; con `ENTORNO=produccion` las rutas `/prueba/canal-emulado/…` responden 404 aunque haya clave |
+| Barreras de producción | Pasan a S-TEST-3 (VT-PROD), con un caso por ruta y por forma de arranque |
 | Identidad por número | Con clave válida, un POST como `duena` desde un número que no es dueña de ningún salón → 422; la clave no da identidad (ADR-006) |
 
 - **DoD:** `node --test` pasa completo; AC-4 queda marcado en el reporte de la historia como "cubierto por pruebas automatizadas".
+
+#### S-TEST-3 · Verificación técnica de producción (VT-PROD, solo automatizada)
+
+```yaml
+id: S-TEST-3
+title: Las rutas del canal de prueba no existen en el ambiente real y el sistema real no arranca con el canal emulado
+layer: tests
+files:
+  create: [test/h1-produccion.test.mjs]
+  modify: [test/h1-seguridad.test.mjs]
+consume:
+  - artifact_id: api-frontera-e
+    type: code
+    description: crearHandler(deps) con env inyectable y handler con dependencias en memoria
+  - artifact_id: clave-prueba
+    type: code
+    description: cargarConfigCanalEmulado (modo deshabilitado con ENTORNO=produccion)
+  - artifact_id: canal-emulado
+    type: code
+    description: elegirCanal (barrera de arranque)
+  - artifact_id: external:story
+    type: docs
+    description: H1 · Verificación técnica, punto "Cubierto por pruebas automatizadas"
+  - artifact_id: external:security
+    type: docs
+    description: § 6.1 rutas solo en prueba, OQ-8
+produce:
+  - artifact_id: suite-h1-produccion
+    type: test
+    description: pruebas de VT-PROD que corren con node --test en la compuerta de pruebas antes de desplegar
+estimated_minutes: 30
+risk: medium
+```
+
+**Por qué es solo automatizada:** estas dos condiciones solo se ven en el ambiente real. Las comprobaciones tras el despliegue corren solo en el ambiente de prueba, y hoy no existe ambiente real porque no hay cuenta de Meta. Las pruebas simulan el ambiente real con `ENTORNO=produccion`, que es la variable que decide ese ambiente (OQ-H1-4).
+
+| Caso | Given / When / Then |
+|---|---|
+| VT-PROD-1 · Rutas inexistentes (POST) | Given `ENTORNO=produccion` **con** clave de prueba válida de 32 bytes · When `POST /prueba/canal-emulado/mensajes` como dueña "Hola" con la clave correcta · Then 404 JSON igual al de una ruta desconocida, sin `clave_invalida` (no revela que la ruta exista) · And nada encolado ni guardado en el almacén emulado |
+| VT-PROD-2 · Rutas inexistentes (GET) | Igual para `GET /prueba/canal-emulado/mensajes-enviados?telefono=%2B573000000001` y `GET /prueba/canal-emulado/salon-de-prueba` → 404 · And la siembra no se ejecutó: el repositorio no tiene el salón de prueba ni el evento `alta_salon` |
+| VT-PROD-3 · Rutas inexistentes sin clave | `ENTORNO=produccion` sin clave configurada (sería el modo `abierto` fuera de producción) → las tres rutas responden 404 |
+| VT-PROD-4 · Cuerpo idéntico | El cuerpo y el estado de la respuesta de cada ruta de prueba en producción son idénticos a los de `GET /ruta-que-no-existe` |
+| VT-PROD-5 · No arranca con canal emulado explícito | `elegirCanal({env:{ENTORNO:'produccion', CANAL_WHATSAPP:'emulado'}})` lanza un error · `crearHandler({env:{ENTORNO:'produccion', CANAL_WHATSAPP:'emulado'}, …})` lanza un error antes de atender peticiones |
+| VT-PROD-6 · No arranca con el valor por defecto | Con `ENTORNO=produccion` y `CANAL_WHATSAPP` **sin definir** también lanza un error: el valor por defecto `emulado` no puede colarse en producción |
+| VT-PROD-7 · Contraste en prueba | Con `ENTORNO` sin definir y los mismos datos, `crearHandler` arranca y `GET salon-de-prueba` responde 200. Así se ve que los casos anteriores fallan por el ambiente real y no por otra causa |
+
+- **Acciones:** crear `test/h1-produccion.test.mjs` con los siete casos y mover los casos de producción que ya están en `test/h1-seguridad.test.mjs` para que no queden repetidos. Si VT-PROD-6 falla con el código actual, corregir `src/canal/elegir-canal.mjs` para que rechace cualquier valor de canal cuando `ENTORNO=produccion` (en H1 no existe el adaptador de Meta).
+- **DoD:** `node --test` pasa completo en la compuerta de pruebas; en el reporte de la historia VT-PROD queda marcada como "cubierta por pruebas automatizadas, no se comprueba tras el despliegue".
 
 ### 2.5 Observability
 
@@ -495,7 +544,8 @@ S-BE-1 ──┬──▶ S-DB-1 ──┬──▶ S-BE-3 ──▶ S-BE-4 ─�
          │             ├──▶ S-BE-5 ─────────────┤
          │             └──▶ S-SEC-1 ────────────┤
          ├──▶ S-DB-2 ──▶ S-BE-2 ──▶ S-BE-3      ├──▶ S-BE-6 ──┬──▶ S-TEST-1
-         └──▶ S-OBS-1 ──────────────────────────┘             └──▶ S-TEST-2
+         └──▶ S-OBS-1 ──────────────────────────┘             ├──▶ S-TEST-2
+                                                               └──▶ S-TEST-3
 ```
 
 | Subtask | Depende de | Puede ir en paralelo con |
@@ -510,10 +560,22 @@ S-BE-1 ──┬──▶ S-DB-1 ──┬──▶ S-BE-3 ──▶ S-BE-4 ─�
 | S-BE-3 | S-DB-1, S-BE-2 | S-BE-5, S-SEC-1 |
 | S-BE-4 | S-BE-3, S-BE-1 | — |
 | S-BE-6 | S-BE-4, S-DB-2, S-BE-5, S-SEC-1, S-OBS-1 | — |
-| S-TEST-1 | S-BE-6 | S-TEST-2 |
-| S-TEST-2 | S-BE-6, S-SEC-1, S-BE-2 | S-TEST-1 |
+| S-TEST-1 | S-BE-6 | S-TEST-2, S-TEST-3 |
+| S-TEST-2 | S-BE-6, S-SEC-1, S-BE-2 | S-TEST-1, S-TEST-3 |
+| S-TEST-3 | S-BE-6, S-SEC-1, S-BE-2 | S-TEST-1, S-TEST-2 (comparte archivo de origen con S-TEST-2: si corren a la vez, S-TEST-3 mueve los casos al final) |
 
-Sin ciclos. Orden de riesgo: S-BE-6 y S-SEC-1 (alto) apenas tengan sus insumos. Las pruebas de las subtareas se escriben junto con cada una; S-TEST-1 y S-TEST-2 cierran la cobertura por criterio. Total estimado: 600 minutos.
+Sin ciclos. Orden de riesgo: S-BE-6 y S-SEC-1 (alto) apenas tengan sus insumos. Las pruebas de las subtareas se escriben junto con cada una; S-TEST-1, S-TEST-2 y S-TEST-3 cierran la cobertura por criterio. Total estimado: 630 minutos.
+
+**Cobertura por criterio**
+
+| Criterio | Prueba automatizada | ¿Se comprueba tras el despliegue? |
+|---|---|---|
+| AC-1 | S-TEST-1 | Sí (ambiente de prueba) |
+| AC-2 | S-TEST-1 | Sí (ambiente de prueba) |
+| AC-3 | S-TEST-1 | Sí (ambiente de prueba) |
+| AC-4 | S-TEST-2 | No: solo automatizada |
+| AC-5 | S-TEST-1 | Sí (ambiente de prueba) |
+| VT-PROD · rutas inexistentes y sin arranque emulado en el ambiente real | S-TEST-3 | No: solo automatizada, corre en la compuerta de pruebas antes de desplegar |
 
 ---
 
@@ -521,7 +583,7 @@ Sin ciclos. Orden de riesgo: S-BE-6 y S-SEC-1 (alto) apenas tengan sus insumos. 
 
 Cada subtask declara `id`, `layer`, `files`, `consume`/`produce` con `artifact_id` únicos y `estimated_minutes`/`risk`. Los insumos externos usan el prefijo `external:` (`external:contract`, `external:domain`, `external:adrs`, `external:observability`, `external:security`, `external:claude`, `external:story`). El plan es procesable por TDA para armar el DAG.
 
-Definición de terminado de la historia (`.build/reglas.md`): cada AC con al menos una prueba (AC-4 solo automatizada), `node --test` en verde, respuestas según api-contract § 10, un registro JSON por petición, ningún secreto en el código.
+Definición de terminado de la historia (`.build/reglas.md`): cada AC con al menos una prueba (AC-4 solo automatizada), VT-PROD cubierta por S-TEST-3 (solo automatizada), `node --test` en verde, respuestas según api-contract § 10, un registro JSON por petición, ningún secreto en el código.
 
 ---
 
@@ -541,3 +603,4 @@ Nadie podía responder durante esta etapa. Cada punto toma la opción más simpl
 | OQ-H1-8 `[ADAPTACIÓN PLANTILLA]` | Clave del seudónimo (HMAC en Secrets Manager) | Misma fuente que la clave de prueba (`CLAVE_SEUDONIMO` o atributo `clave_seudonimo` del ítem `CONFIG`); si falta, el log omite `telefono_seudonimo` y el grupo de la cola usa un SHA-256 del número | En prueba solo hay números de prueba; producción necesita la clave real antes de H2 |
 | OQ-H1-9 | Forma del cuerpo de error: `.build/reglas.md` pide `{"error":"<mensaje>"}`, el contrato aprobado `{"error":{"codigo","detalle"}}` | Se sigue el contrato (§ 10) | El contrato es lo aprobado y lo que leen las comprobaciones; ambos llevan la clave `error` |
 | OQ-H1-10 | AL-13 y métricas de CloudWatch | No se crean en H1 | Requieren cambios de infraestructura; quedan para cuando exista producción |
+| OQ-H1-11 · **nueva 2026-12-01** | Cómo se cubre la verificación técnica de producción (VT-PROD) | Solo con pruebas automatizadas (S-TEST-3) que simulan el ambiente real con `ENTORNO=produccion` y corren en la compuerta de pruebas antes de desplegar. No hay comprobación tras el despliegue | Lo indicó la persona para esta etapa, y la historia ya lo decía. Hoy no existe ambiente real que mirar. **Límite:** las pruebas confirman el comportamiento del código con `ENTORNO=produccion`, pero no que el ambiente real tenga esa variable puesta. Eso sigue siendo obligatorio al crear producción (OQ-H1-4). Cuando exista producción se puede agregar una comprobación allí sin cambiar el código |

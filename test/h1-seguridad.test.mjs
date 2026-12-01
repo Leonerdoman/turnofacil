@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { armar, postMensaje, getEnviados, getSalon, cuerpo, CLAVE } from './apoyo/eventos-api.mjs';
 import { verificarClave, cargarConfigCanalEmulado } from '../src/prueba/clave.mjs';
-import { elegirCanal } from '../src/canal/elegir-canal.mjs';
 import { crearHandler } from '../src/arranque.mjs';
 import { crearRepositorioMemoria, crearTablaMemoria } from '../src/datos/repositorio-memoria.mjs';
 import { crearAlmacenEmuladoMemoria } from '../src/canal/almacen-emulado-memoria.mjs';
@@ -100,17 +99,12 @@ test('sin clave configurada (modo abierto): las rutas se atienden sin el encabez
   assert.equal(avisos[0].nivel, 'WARN');
 });
 
-test('cargarConfigCanalEmulado devuelve el modo según clave y ENTORNO', async () => {
+// Los casos con ENTORNO=produccion están en h1-produccion.test.mjs (VT-PROD).
+test('cargarConfigCanalEmulado devuelve el modo según la clave', async () => {
   const repo = crearRepositorioMemoria();
   assert.equal((await cargarConfigCanalEmulado({ env: {}, repo })).modo, 'abierto');
   assert.equal((await cargarConfigCanalEmulado({ env: { CLAVE_CANAL_EMULADO: CLAVE }, repo })).modo, 'estricto');
   assert.equal((await cargarConfigCanalEmulado({ env: { CLAVE_CANAL_EMULADO: 'x'.repeat(31) }, repo })).modo, 'deshabilitado');
-  assert.equal((await cargarConfigCanalEmulado({ env: { ENTORNO: 'produccion' }, repo })).modo, 'deshabilitado');
-});
-
-test('sin clave configurada y ENTORNO=produccion: no se habilita', async () => {
-  const cfg = await cargarConfigCanalEmulado({ env: { ENTORNO: 'produccion' }, repo: crearRepositorioMemoria() });
-  assert.equal(cfg.modo, 'deshabilitado');
 });
 
 test('la clave también se puede leer del ítem CONFIG / CANAL_EMULADO de la tabla', async () => {
@@ -121,18 +115,6 @@ test('la clave también se puede leer del ítem CONFIG / CANAL_EMULADO de la tab
   assert.equal(cfg.modo, 'estricto');
   const handler = crearHandler({ repo, almacen: crearAlmacenEmuladoMemoria(tabla), env: {}, salida: () => {} });
   assert.equal((await handler(getSalon())).statusCode, 200);
-});
-
-test('segunda barrera: en producción el canal emulado y el handler no arrancan', () => {
-  const almacen = crearAlmacenEmuladoMemoria();
-  assert.throws(() => elegirCanal({ env: { ENTORNO: 'produccion', CANAL_WHATSAPP: 'emulado' }, almacen }));
-  assert.throws(() => crearHandler({ repo: crearRepositorioMemoria(), almacen, env: { ENTORNO: 'produccion', CLAVE_CANAL_EMULADO: CLAVE } }));
-});
-
-test('con ENTORNO=produccion las rutas de prueba responden 404 aunque haya clave', async () => {
-  const repo = crearRepositorioMemoria();
-  const cfg = await cargarConfigCanalEmulado({ env: { ENTORNO: 'produccion', CLAVE_CANAL_EMULADO: CLAVE }, repo });
-  assert.equal(cfg.modo, 'deshabilitado');
 });
 
 test('la clave no da identidad: duena desde un número que no es dueña → 422', async () => {

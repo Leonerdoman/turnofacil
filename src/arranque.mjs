@@ -15,11 +15,12 @@ const RUTAS = {
 const noExiste = () => error(404, 'ruta_no_encontrada', 'la ruta no existe');
 
 // Arma el handler con dependencias inyectadas: en Lambda las reales, en pruebas las de memoria.
-export function crearHandler({ repo, almacen, env = {}, salida, reloj }) {
+export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: canalInyectado, leerSecreto }) {
   const raiz = crearLog({ componente: 'canal_emulado', salida });
   const log = raiz.hijo('canal_emulado');
   // Segunda barrera (§ 10.6): en producción el canal emulado no arranca y el handler tampoco.
-  const canal = elegirCanal({ env, almacen, reloj });
+  // Un canal inyectado (el adaptador real cuando exista) no pasa por esa elección.
+  const canal = canalInyectado ?? elegirCanal({ env, almacen, reloj });
   const procesador = crearProcesador({ repo, canal, log: raiz.hijo('procesador') });
   let config = null;
   let cola = null;
@@ -29,7 +30,8 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj }) {
     // Se guarda solo en modo estricto; si no, se vuelve a leer en la siguiente petición
     // para que una clave agregada después a la tabla se aplique sin redesplegar.
     if (config?.modo === 'estricto') return config;
-    config = await cargarConfigCanalEmulado({ env, repo });
+    config = await cargarConfigCanalEmulado({ env, repo, leerSecreto });
+    if (config.errorSecreto) log.error('clave_prueba_no_disponible', { resultado: 'rutas_deshabilitadas' });
     if (config.modo === 'abierto' && !avisado) {
       avisado = true;
       log.warn('clave_no_configurada', { resultado: 'rutas_sin_clave' });
@@ -81,7 +83,9 @@ export async function crearHandlerReal(env = process.env) {
   const { crearTablaDynamo, crearRepositorioDynamo } = await import('./datos/repositorio-dynamo.mjs');
   const { crearAlmacenEmuladoDynamo } = await import('./canal/almacen-emulado-dynamo.mjs');
   const tabla = await crearTablaDynamo({ nombre: env.TABLE_NAME });
+  const { leerSecretoAws } = await import('./prueba/secreto-aws.mjs');
   return crearHandler({
+    leerSecreto: leerSecretoAws,
     repo: await crearRepositorioDynamo({ tabla }),
     almacen: crearAlmacenEmuladoDynamo({ tabla }),
     env,

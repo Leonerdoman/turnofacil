@@ -4,7 +4,7 @@ reservas de turnos por WhatsApp para peluquerías de barrio
 
 ## Dónde está funcionando
 
-La aplicación está publicada en <https://putbwo8xo8.execute-api.us-east-2.amazonaws.com>.
+La aplicación está publicada en <https://zvhwxb2sbh.execute-api.us-east-2.amazonaws.com>.
 
 ## Historias
 

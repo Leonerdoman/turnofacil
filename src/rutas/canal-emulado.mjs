@@ -57,11 +57,14 @@ export async function recibirMensaje(evento, { repo, cola, log }) {
     texto: cuerpo.texto,
     responde_a: cuerpo.responde_a ?? null,
   };
+  // encolado_en es cuándo se aceptó el mensaje, antes de procesarlo: así lo que se responde
+  // queda después de esa hora y un filtro desde = encolado_en lo incluye.
+  const encoladoEn = ahoraColombia();
   const encolado = await cola.encolar(mensaje);
   if (!encolado.ok) {
     return { respuesta: error(500, 'cola_no_disponible', 'la cola no aceptó el mensaje; se puede repetir'), correlacion_id: mensaje.mensaje_id };
   }
-  return { respuesta: json(202, { mensaje_id: mensaje.mensaje_id, encolado_en: ahoraColombia() }), correlacion_id: mensaje.mensaje_id };
+  return { respuesta: json(202, { mensaje_id: mensaje.mensaje_id, encolado_en: encoladoEn }), correlacion_id: mensaje.mensaje_id };
 }
 
 // GET /prueba/canal-emulado/mensajes-enviados (api-contract § 10.2)

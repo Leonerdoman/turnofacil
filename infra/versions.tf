@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.10" # use_lockfile en el backend s3
+  required_version = ">= 1.11" # use_lockfile en el backend s3 (1.10); valores efímeros y argumentos de solo escritura (1.11)
 
   # Un backend no admite variables: bucket, key y region llegan con
   # -backend-config. En la cuenta del cliente los pone el ejecutor de la
@@ -17,6 +17,12 @@ terraform {
     aws = {
       source  = "hashicorp/aws"
       version = "~> 6.0"
+    }
+    # Genera la clave de prueba como valor efímero (desde la 3.7): no escribe
+    # archivos ni la deja en el estado.
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7"
     }
   }
 }

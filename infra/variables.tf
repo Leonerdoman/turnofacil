@@ -112,3 +112,137 @@ variable "timezone" {
     error_message = "timezone debe ser UTC o un nombre IANA como America/Bogota o America/Argentina/Buenos_Aires."
   }
 }
+
+# --- Secretos y clave de prueba (#192) -----------------------------------------
+# Con los valores por defecto la plantilla no crea ningún secreto.
+
+variable "secrets" {
+  description = "Nombres de los secretos que pide el producto (claves o tokens de servicios externos). Cada uno se crea vacío como opos-base-<stage>-<suffix>-secreto-<nombre>; el valor lo pone la persona en su cuenta."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.secrets) <= 5
+    error_message = "secrets admite hasta 5 nombres."
+  }
+
+  validation {
+    condition     = alltrue([for s in var.secrets : can(regex("^[a-z][a-z0-9-]{1,30}$", s))])
+    error_message = "Cada nombre de secrets empieza con una minúscula y sigue con minúsculas, números o guion, de 2 a 31 caracteres."
+  }
+
+  validation {
+    condition     = length(distinct(var.secrets)) == length(var.secrets)
+    error_message = "secrets no admite nombres repetidos."
+  }
+
+  validation {
+    condition     = !contains(var.secrets, "clave-prueba")
+    error_message = "clave-prueba es el nombre de la clave de prueba: no se puede usar en secrets (usar test_key)."
+  }
+}
+
+variable "test_key" {
+  description = "Si se crea la clave de prueba (opos-base-<stage>-<suffix>-secreto-clave-prueba): un valor al azar que la plataforma envía al comprobar las entradas solo para pruebas."
+  type        = bool
+  default     = false
+}
+
+# --- Cola, tareas programadas y alarmas (#121) ---------------------------------
+# Con los valores por defecto la plantilla no crea ninguna de estas piezas.
+
+variable "queue" {
+  description = "Si se crea la cola ordenada (opos-base-<stage>-<suffix>-entrada.fifo) que alimenta la función, con su cola de fallidos y la alarma de fallidos."
+  type        = bool
+  default     = false
+}
+
+variable "schedule_minutes" {
+  description = "Cada cuántos minutos corre la tarea periódica que llama a la función con {\"opos\":\"tarea_periodica\"}. 0 la deja apagada."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = contains([0, 1, 5, 10, 15, 30, 60], var.schedule_minutes)
+    error_message = "schedule_minutes debe ser 0 (apagada), 1, 5, 10, 15, 30 o 60."
+  }
+}
+
+variable "exact_schedules" {
+  description = "Si la función puede programar tareas a una hora exacta. Solo en el grupo opos-base-<stage>-<suffix>-tareas y solo para llamarse a sí misma."
+  type        = bool
+  default     = false
+}
+
+# El correo es un dato personal: sensitive lo oculta en el plan y ningún
+# mensaje de error lo repite.
+variable "alert_email" {
+  description = "Correo que recibe los avisos de las alarmas. Vacío: sin avisos. AWS le pide a la persona que confirme la suscripción."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.alert_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alert_email))
+    error_message = "alert_email debe estar vacío o ser una dirección de correo (nombre@dominio)."
+  }
+
+  validation {
+    condition     = length(var.alert_email) <= 254
+    error_message = "alert_email admite hasta 254 caracteres."
+  }
+}
+
+variable "alarms" {
+  description = "Alarmas sobre métricas que publica el producto en el espacio opos/<stage>-<suffix>. Cada una se llama opos-base-<stage>-<suffix>-alarma-<name>."
+  type = list(object({
+    name       = string
+    metric     = string
+    statistic  = string
+    comparison = string
+    threshold  = number
+    minutes    = number
+    missing    = string
+  }))
+  default = []
+
+  validation {
+    condition     = length(var.alarms) <= 5
+    error_message = "alarms admite hasta 5 alarmas."
+  }
+
+  validation {
+    condition     = alltrue([for a in var.alarms : can(regex("^[a-z][a-z0-9-]{1,30}$", a.name))])
+    error_message = "Cada name de alarms empieza con una minúscula y sigue con minúsculas, números o guion, de 2 a 31 caracteres."
+  }
+
+  validation {
+    condition     = length(distinct([for a in var.alarms : a.name])) == length(var.alarms)
+    error_message = "alarms no admite nombres repetidos."
+  }
+
+  validation {
+    condition     = alltrue([for a in var.alarms : can(regex("^[A-Za-z][A-Za-z0-9]{1,60}$", a.metric))])
+    error_message = "Cada metric de alarms empieza con una letra y sigue con letras o números, de 2 a 61 caracteres."
+  }
+
+  validation {
+    condition     = alltrue([for a in var.alarms : contains(["Maximum", "Sum"], a.statistic)])
+    error_message = "Cada statistic de alarms debe ser Maximum o Sum."
+  }
+
+  validation {
+    condition     = alltrue([for a in var.alarms : contains(["mayor", "menor"], a.comparison)])
+    error_message = "Cada comparison de alarms debe ser mayor o menor."
+  }
+
+  validation {
+    condition     = alltrue([for a in var.alarms : a.minutes >= 1 && a.minutes <= 60 && floor(a.minutes) == a.minutes])
+    error_message = "Cada minutes de alarms debe ser un número entero de 1 a 60."
+  }
+
+  validation {
+    condition     = alltrue([for a in var.alarms : contains(["ok", "alarma"], a.missing)])
+    error_message = "Cada missing de alarms debe ser ok o alarma."
+  }
+}
