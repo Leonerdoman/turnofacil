@@ -1,9 +1,15 @@
 // Catálogo de respuestas a la dueña (api-contract § 3.2). Cada historia agrega sus códigos.
 export const TEXTOS = {
   'R-01': 'Listo ✅ Cita guardada: {clienta} · {servicio} · {dia_texto} · {hora_texto}. Le enviaremos los recordatorios.',
+  'R-02': 'No pude guardar la cita: falta {dato_faltante}. Escríbela así: Cita: Laura Gómez, 3001234567, tinte, 28/11, 3:00 pm',
+  'R-03': 'No pude guardar la cita: el teléfono debe tener 10 dígitos y empezar por 3. Ejemplo: 3001234567',
+  'R-04': 'No pude guardar la cita: {dia_texto} a las {hora_texto} ya pasó. Revisa el día y la hora.',
   'R-05': 'Esa cita ya estaba guardada para {dia_texto} a las {hora_texto}. No hice cambios.',
   'R-06':
     'No entendí el mensaje. Puedes escribir:\n• Cita: Laura Gómez, 3001234567, tinte, 28/11, 3:00 pm\n• Cancelar: Laura Gómez, 28/11, 3:00 pm\n• Vista (o Vista 28/11)',
+  'R-10': 'Citas del {dia_texto}\n\nConfirmadas:\n{lista_confirmadas}\n\nSin confirmar:\n{lista_sin_confirmar}',
+  'R-11': 'No tienes citas el {dia_texto}.',
+  'R-12': 'No entendí el día. Escribe Vista para mañana o Vista 28/11 para otro día.',
   'R-07': 'No pude guardar el cambio por un problema nuestro. Por favor repite el mensaje.',
 };
 
@@ -15,9 +21,20 @@ export function armarRespuesta(codigo, variables = {}) {
   });
 }
 
-// Respuesta a un registro rechazado. La duplicada ya responde R-05 (la exige la compuerta de
-// aceptación al repetir una cita); el resto es provisional R-06 hasta H3 (R-02 a R-04) y H4 (R-13).
-export function respuestaDeRechazo(motivo, { dia_texto, hora_texto } = {}) {
+// Nombre de cada dato en R-02 (plan-H3, OQ-H3-1). Solo nombres fijos: nunca repite lo que escribió la dueña.
+export const NOMBRE_DATO = {
+  clienta: 'el nombre de la clienta',
+  telefono: 'el teléfono',
+  servicio: 'el servicio',
+  dia: 'el día',
+  hora: 'la hora',
+};
+
+// Respuesta a un registro rechazado (api-contract § 3.2). La hora ambigua sigue en R-06 hasta H4 (R-13).
+export function respuestaDeRechazo(motivo, { dato_faltante, dia_texto, hora_texto } = {}) {
+  if (motivo === 'dato_faltante' && NOMBRE_DATO[dato_faltante]) return { codigo: 'R-02', variables: { dato_faltante: NOMBRE_DATO[dato_faltante] } };
+  if (motivo === 'telefono_invalido') return { codigo: 'R-03', variables: {} };
+  if (motivo === 'fecha_pasada') return { codigo: 'R-04', variables: { dia_texto, hora_texto } };
   if (motivo === 'duplicada') return { codigo: 'R-05', variables: { dia_texto, hora_texto } };
   return { codigo: 'R-06', variables: {} };
 }

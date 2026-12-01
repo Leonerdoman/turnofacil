@@ -91,7 +91,7 @@ test('VT (solo automatizado): dd/mm sin año pasa al año siguiente dentro de 60
   await escribir(handler, 'Cita: Laura, 3001234567, tinte, 05/03, 3:00 pm');
   assert.equal((await repo.listarCitas(id)).valor.length, 1);
   const ms = await enviados(handler);
-  assert.deepEqual(ms.map((m) => m.codigo).sort(), ['R-01', 'R-06']);
+  assert.deepEqual(ms.map((m) => m.codigo).sort(), ['R-01', 'R-04']);
 });
 
 test('VT (solo automatizado): error al guardar → R-07, registro ERROR y FallosGuardado', async () => {
@@ -126,7 +126,7 @@ test('cita repetida: no se guarda otra y la dueña recibe R-05', async () => {
   assert.equal(r05.cita_id, null);
 });
 
-test('rechazos provisionales: no se guarda nada y la respuesta es R-06', async () => {
+test('rechazos (H3): no se guarda nada y cada motivo tiene su respuesta; la hora ambigua sigue en R-06 hasta H4', async () => {
   const { handler, repo } = armarH2();
   const id = await salonId(handler);
   await escribir(handler, 'Cita: Laura, 3001234567, tinte, 15/03/2105, 3pm');
@@ -137,7 +137,7 @@ test('rechazos provisionales: no se guarda nada y la respuesta es R-06', async (
   }
   assert.equal((await repo.listarCitas(id)).valor.length, 1);
   const codigos = (await enviados(handler)).map((m) => m.codigo);
-  assert.equal(codigos.filter((c) => c === 'R-06').length, 4);
+  assert.deepEqual([...codigos].sort(), ['R-01', 'R-02', 'R-03', 'R-04', 'R-05', 'R-06']);
   assert.equal(codigos.filter((c) => c === 'R-05').length, 1);
   assert.equal(codigos.filter((c) => c === 'R-01').length, 1);
 });

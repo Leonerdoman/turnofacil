@@ -16,7 +16,7 @@ test('una cita con datos completos y futura nace en guardada', () => {
 });
 
 test('Inv-CIT-03: inicio no futuro → fecha_pasada', () => {
-  assert.deepEqual(registrarCita({ datos, salon_id: 'S1', ahora: new Date('2026-11-25T20:01:00Z') }), { ok: false, motivo: 'fecha_pasada' });
+  assert.deepEqual(registrarCita({ datos, salon_id: 'S1', ahora: new Date('2026-11-25T20:01:00Z') }), { ok: false, motivo: 'fecha_pasada', inicio: datos.inicio });
   assert.equal(registrarCita({ datos, salon_id: 'S1', ahora: new Date('2026-11-25T20:00:00Z') }).motivo, 'fecha_pasada');
 });
 
@@ -24,4 +24,9 @@ test('defensa en el dominio: datos incompletos o teléfono sin normalizar', () =
   assert.equal(registrarCita({ datos: { ...datos, servicio: '' }, salon_id: 'S1', ahora }).motivo, 'dato_faltante');
   assert.equal(registrarCita({ datos: { ...datos, telefono: '3001234567' }, salon_id: 'S1', ahora }).motivo, 'telefono_invalido');
   assert.equal(registrarCita({ datos, salon_id: '', ahora }).ok, false);
+});
+
+test('H3: el rechazo por fecha pasada trae el inicio rechazado', () => {
+  const r = registrarCita({ datos: { ...datos, inicio: '2020-01-10T15:00:00-05:00' }, salon_id: 'S1', ahora });
+  assert.deepEqual(r, { ok: false, motivo: 'fecha_pasada', inicio: '2020-01-10T15:00:00-05:00' });
 });

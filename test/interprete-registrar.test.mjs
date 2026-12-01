@@ -13,7 +13,8 @@ test('normalizar: minúsculas, sin tildes y espacios reducidos', () => {
 
 test('detectarComando: palabra clave completa al inicio', () => {
   for (const t of ['Cita: x', 'cita - x', 'CITA x', 'Registrar: x', 'agendar x', 'Cita:\nx', 'cita']) assert.equal(detectarComando(t), 'registrar', t);
-  for (const t of ['citas 28/11', 'Hola, quiero una cita', 'Vista', 'Cancelar: x', 'citación', null]) assert.equal(detectarComando(t), null, String(t));
+  for (const t of ['Hola, quiero una cita', 'Cancelar: x', 'citación', null]) assert.equal(detectarComando(t), null, String(t));
+  for (const t of ['Vista', 'vista 28/11', 'citas 28/11', 'Agenda']) assert.equal(detectarComando(t), 'vista', t);
 });
 
 test('normalizarTelefono: tres formas válidas a +573…', () => {
@@ -62,4 +63,42 @@ test('el intérprete no devuelve ningún identificador de salón', () => {
   assert.equal(r.ok, false);
   const ok = interpretarRegistrar('Cita: Laura, 3001234567, tinte, 28/11, 3pm', HOY);
   assert.deepEqual(Object.keys(ok.datos).sort(), ['inicio', 'nombre_clienta', 'servicio', 'telefono']);
+});
+
+// H3 · S-BE-1 / S-TEST-2: atribución del dato faltante y forma del teléfono.
+const r = (t) => interpretarRegistrar(t, HOY);
+const falta = (dato) => ({ ok: false, motivo: 'dato_faltante', dato_faltante: dato });
+
+test('H3: falta cada uno de los cinco datos', () => {
+  assert.deepEqual(r('Cita: 3001234567, 28/11, 3pm'), falta('clienta'));
+  assert.deepEqual(r('Cita: Laura, tinte, 28/11, 3pm'), falta('telefono'));
+  assert.deepEqual(r('Cita: Laura Gómez, 3000000101, 15/03/2105, 3:00 pm'), falta('servicio'));
+  assert.deepEqual(r('Cita: Laura, 3001234567, tinte, 3pm'), falta('dia'));
+  assert.deepEqual(r('Cita: Laura, 3001234567, tinte, 28/11'), falta('hora'));
+});
+
+test('H3: un texto de más se atribuye al día o a la hora que no se entendió', () => {
+  assert.deepEqual(r('Cita: Laura Gómez, 3000000101, tinte, 31/02/2105, 3:00 pm'), falta('dia'));
+  assert.deepEqual(r('Cita: Laura Gómez, 3000000101, tinte, 15/03/2105, 25:00'), falta('hora'));
+  assert.deepEqual(r('Cita: Laura, 3001234567, tinte, 28/11, 3pm, algo más'), falta('servicio'));
+});
+
+test('H3: dos días, dos horas o dos teléfonos → falta ese dato', () => {
+  assert.deepEqual(r('Cita: Laura, 3001234567, tinte, 28/11, 29/11, 3pm'), falta('dia'));
+  assert.deepEqual(r('Cita: Laura, 3001234567, tinte, 28/11, 3pm, 4pm'), falta('hora'));
+  assert.deepEqual(r('Cita: Laura, 3001234567, 3001234568, tinte, 28/11, 3pm'), falta('telefono'));
+});
+
+test('H3: teléfonos inválidos y válidos', () => {
+  for (const t of ['12345', '1234', '2001234567', '30012345678']) {
+    assert.deepEqual(r(`Cita: Laura, ${t}, tinte, 28/11, 3pm`), { ok: false, motivo: 'telefono_invalido' }, t);
+  }
+  assert.equal(r('Cita: Laura, 300 123 4567, tinte, 28/11, 3pm').datos.telefono, '+573001234567');
+});
+
+test('H3: el intérprete trabaja solo sobre los primeros 4.096 caracteres', () => {
+  const base = 'Cita: Laura, 3001234567, tinte, 28/11, 3pm';
+  assert.equal(r(base + ', ' + 'x'.repeat(5000)).ok, false);
+  const largo = base.padEnd(4096, ' ') + ', otro texto';
+  assert.equal(r(largo).ok, true);
 });

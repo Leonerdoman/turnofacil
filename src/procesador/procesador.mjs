@@ -1,12 +1,16 @@
 import { armarRespuesta, respuestaDeRechazo } from './respuestas.mjs';
 import { detectarComando } from '../interprete/comando.mjs';
 import { interpretarRegistrar } from '../interprete/registrar.mjs';
+import { interpretarVista } from '../interprete/vista.mjs';
 import { diaTexto, horaTexto, hoyColombia } from '../interprete/fecha-hora.mjs';
 import { registrarCita } from '../dominio/cita.mjs';
 import { seudonimo } from '../comun/seudonimo.mjs';
 
 const LENTA_MS = 10000;
 const sinMetricas = { publicar() {} };
+// Listas de la vista (api-contract § 3.1.3). cancelada_duena no aparece (RB-10).
+const CONFIRMADAS = ['confirmada', 'confirmada_cerrada'];
+const SIN_CONFIRMAR = ['guardada', 'sin_confirmar', 'cancelada_clienta', 'cancelada_clienta_cerrada'];
 
 // Procesador: clasifica al remitente solo por su número (ADR-006) e interpreta los comandos de la dueña.
 // Cualquier otro número → no responde. Nunca registra nombre, servicio, teléfono ni texto (ADR-007).
@@ -47,6 +51,8 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
       : interpretado;
     let motivo = armado.ok ? null : armado.motivo;
     let fecha = {};
+    if (motivo === 'fecha_pasada') fecha = { dia_texto: diaTexto(armado.inicio), hora_texto: horaTexto(armado.inicio) };
+    if (motivo === 'dato_faltante') fecha = { dato_faltante: armado.dato_faltante };
 
     if (armado.ok) {
       const { cita } = armado;
@@ -79,11 +85,38 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
       fecha = { dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
     }
 
-    log.info('RegistroRechazado', { ...base, motivo, resultado: `rechazado:${motivo}` });
+    // El dato faltante es un nombre interno, no un dato personal (ADR-007).
+    const detalle = motivo === 'dato_faltante' ? { dato_faltante: armado.dato_faltante } : {};
+    log.info('RegistroRechazado', { ...base, motivo, ...detalle, resultado: `rechazado:${motivo}` });
+    metricas.publicar('RegistrosRechazados', 1, 'Count');
     const { codigo, variables } = respuestaDeRechazo(motivo, fecha);
     const envio = await responder(mensaje, salon, codigo, variables, null, inicio);
     if (!envio.ok) return fallo(envio, mensaje);
     return { ok: true, valor: { clasificacion: 'duena', resultado: `rechazado:${motivo}` } };
+  }
+
+  async function vista(mensaje, salon, inicio) {
+    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
+    log.info('comando_interpretado', { ...base, tipo: 'vista' });
+    const pedido = interpretarVista(mensaje.texto, hoyColombia(reloj()));
+    let codigo = 'R-12';
+    let variables = {};
+    if (pedido.ok) {
+      const lectura = await repo.listarCitas(salon.salon_id);
+      if (!lectura.ok) return fallo(lectura, mensaje);
+      const delDia = lectura.valor
+        .filter((c) => c.inicio.slice(0, 10) === pedido.fecha)
+        .sort((a, b) => a.inicio.localeCompare(b.inicio));
+      const lista = (estados) => delDia.filter((c) => estados.includes(c.estado))
+        .map((c) => `${horaTexto(c.inicio)} · ${c.nombre_clienta} · ${c.servicio}`).join('\n') || '— ninguna';
+      const visibles = delDia.filter((c) => CONFIRMADAS.includes(c.estado) || SIN_CONFIRMAR.includes(c.estado));
+      const dia_texto = diaTexto(pedido.fecha);
+      codigo = visibles.length ? 'R-10' : 'R-11';
+      variables = { dia_texto, lista_confirmadas: lista(CONFIRMADAS), lista_sin_confirmar: lista(SIN_CONFIRMAR) };
+    }
+    const envio = await responder(mensaje, salon, codigo, variables, null, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: pedido.ok ? 'vista' : 'dia_no_entendido' } };
   }
 
   return {
@@ -106,7 +139,9 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
       }
 
       log.info('remitente_clasificado', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, remitente: 'duena' });
-      if (detectarComando(mensaje.texto) === 'registrar') return registrar(mensaje, salon, inicio);
+      const comando = detectarComando(mensaje.texto);
+      if (comando === 'registrar') return registrar(mensaje, salon, inicio);
+      if (comando === 'vista') return vista(mensaje, salon, inicio);
 
       log.info('comando_no_entendido', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, resultado: 'no_entendido' });
       const envio = await responder(mensaje, salon, 'R-06', {}, null, inicio);

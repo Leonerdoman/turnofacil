@@ -12,7 +12,7 @@ La aplicación está publicada en <https://zvhwxb2sbh.execute-api.us-east-2.amaz
 |---|---|---|
 | H1 | Canal de WhatsApp emulado para el piloto de prueba | Funcionando |
 | H2 | Registrar una cita por chat | Funcionando |
-| H3 | Rechazar un registro incompleto o inválido | Pendiente |
+| H3 | Rechazar un registro incompleto o inválido | Funcionando |
 | H4 | Aclarar si la hora es de mañana o de noche | Pendiente |
 | H5 | Solo la dueña da órdenes al chat | Pendiente |
 | H6 | Cancelar una cita por chat | Pendiente |

@@ -10,7 +10,7 @@ export function registrarCita({ datos, salon_id, ahora, clienta_dada_de_baja = f
   if (!esTelefono(telefono)) return { ok: false, motivo: 'telefono_invalido' };
   const ms = Date.parse(inicio);
   if (Number.isNaN(ms)) return { ok: false, motivo: 'dato_faltante' };
-  if (ms <= ahora.getTime()) return { ok: false, motivo: 'fecha_pasada' };
+  if (ms <= ahora.getTime()) return { ok: false, motivo: 'fecha_pasada', inicio };
   return {
     ok: true,
     cita: {
