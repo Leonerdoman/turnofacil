@@ -7,6 +7,9 @@ export const TEXTOS = {
   'R-05': 'Esa cita ya estaba guardada para {dia_texto} a las {hora_texto}. No hice cambios.',
   'R-06':
     'No entendí el mensaje. Puedes escribir:\n• Cita: Laura Gómez, 3001234567, tinte, 28/11, 3:00 pm\n• Cancelar: Laura Gómez, 28/11, 3:00 pm\n• Vista (o Vista 28/11)',
+  'R-08': 'Listo, cancelé la cita de {clienta} del {dia_texto} a las {hora_texto}. No le enviaremos más recordatorios.',
+  'R-09': 'No encontré una cita de {clienta} el {dia_texto} a las {hora_texto}. Revisa el nombre, el día y la hora.',
+  'R-09b': 'Hay más de una cita con ese nombre a esa hora. Escríbelo con el teléfono: Cancelar: Laura Gómez, 3001234567, 28/11, 3:00 pm',
   'R-10': 'Citas del {dia_texto}\n\nConfirmadas:\n{lista_confirmadas}\n\nSin confirmar:\n{lista_sin_confirmar}',
   'R-11': 'No tienes citas el {dia_texto}.',
   'R-12': 'No entendí el día. Escribe Vista para mañana o Vista 28/11 para otro día.',

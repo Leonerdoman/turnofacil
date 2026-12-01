@@ -13,7 +13,7 @@ test('normalizar: minúsculas, sin tildes y espacios reducidos', () => {
 
 test('detectarComando: palabra clave completa al inicio', () => {
   for (const t of ['Cita: x', 'cita - x', 'CITA x', 'Registrar: x', 'agendar x', 'Cita:\nx', 'cita']) assert.equal(detectarComando(t), 'registrar', t);
-  for (const t of ['Hola, quiero una cita', 'Cancelar: x', 'citación', null]) assert.equal(detectarComando(t), null, String(t));
+  for (const t of ['Hola, quiero una cita', 'cancelo', 'citación', null]) assert.equal(detectarComando(t), null, String(t));
   for (const t of ['Vista', 'vista 28/11', 'citas 28/11', 'Agenda']) assert.equal(detectarComando(t), 'vista', t);
 });
 

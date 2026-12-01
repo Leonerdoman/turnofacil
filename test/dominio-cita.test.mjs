@@ -30,3 +30,27 @@ test('H3: el rechazo por fecha pasada trae el inicio rechazado', () => {
   const r = registrarCita({ datos: { ...datos, inicio: '2020-01-10T15:00:00-05:00' }, salon_id: 'S1', ahora });
   assert.deepEqual(r, { ok: false, motivo: 'fecha_pasada', inicio: '2020-01-10T15:00:00-05:00' });
 });
+
+test('cancelarPorDuena: desde cada estado cancelable pasa a cancelada_duena', async () => {
+  const { cancelarPorDuena } = await import('../src/dominio/cita.mjs');
+  const antes = new Date('2026-11-25T19:00:00Z');
+  for (const estado of ['guardada', 'confirmada', 'cancelada_clienta']) {
+    const r = cancelarPorDuena({ cita: { ...datos, estado, version: 1, ultima_respuesta_valida: 'si' }, ahora: antes });
+    assert.equal(r.ok, true, estado);
+    assert.equal(r.estado_anterior, estado);
+    assert.equal(r.cita.estado, 'cancelada_duena');
+    assert.equal(r.cita.cancelada_en, '2026-11-25T14:00:00.000-05:00');
+    assert.equal(r.cita.ultima_respuesta_valida, 'si');
+  }
+});
+
+test('cancelarPorDuena: estados finales o inicio ya llegado → no_cancelable', async () => {
+  const { cancelarPorDuena } = await import('../src/dominio/cita.mjs');
+  const antes = new Date('2026-11-25T19:00:00Z');
+  for (const estado of ['cancelada_duena', 'sin_confirmar', 'confirmada_cerrada', 'cancelada_clienta_cerrada']) {
+    assert.deepEqual(cancelarPorDuena({ cita: { ...datos, estado }, ahora: antes }), { ok: false, motivo: 'no_cancelable' }, estado);
+  }
+  const cita = { ...datos, estado: 'guardada' };
+  assert.equal(cancelarPorDuena({ cita, ahora: new Date('2026-11-25T20:00:00Z') }).motivo, 'no_cancelable');
+  assert.equal(cancelarPorDuena({ cita, ahora: new Date('2026-11-25T20:01:00Z') }).motivo, 'no_cancelable');
+});

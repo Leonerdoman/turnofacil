@@ -13,9 +13,10 @@ export function crearTablaMemoria() {
       const item = items.get(id(clave));
       return item ? structuredClone(item) : null;
     },
-    async put(item, { siNoExiste = false } = {}) {
+    async put(item, { siNoExiste = false, siVersion } = {}) {
       if (tabla.fallar) throw new Error('almacén caído');
       if (siNoExiste && items.has(id(item))) return false;
+      if (siVersion !== undefined && items.get(id(item))?.version !== siVersion) return false;
       items.set(id(item), structuredClone(item));
       return true;
     },

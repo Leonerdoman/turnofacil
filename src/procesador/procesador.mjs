@@ -2,14 +2,17 @@ import { armarRespuesta, respuestaDeRechazo } from './respuestas.mjs';
 import { detectarComando } from '../interprete/comando.mjs';
 import { interpretarRegistrar } from '../interprete/registrar.mjs';
 import { interpretarVista } from '../interprete/vista.mjs';
+import { interpretarCancelar } from '../interprete/cancelar.mjs';
+import { normalizar } from '../interprete/normalizar.mjs';
 import { diaTexto, horaTexto, hoyColombia, armarInicio, textoHoraAmbigua } from '../interprete/fecha-hora.mjs';
 import { leerAclaracion } from '../interprete/aclaracion.mjs';
 import { ahoraColombia } from '../comun/hora.mjs';
-import { registrarCita } from '../dominio/cita.mjs';
+import { registrarCita, cancelarPorDuena } from '../dominio/cita.mjs';
 import { seudonimo } from '../comun/seudonimo.mjs';
 
 const LENTA_MS = 10000;
 const VENCE_ACLARACION_MS = 30 * 60 * 1000;
+const INTENTOS_CANCELAR = 2; // se relee una sola vez tras un conflicto de versión (OQ-H6-5)
 const sinMetricas = { publicar() {} };
 // Listas de la vista (api-contract § 3.1.3). cancelada_duena no aparece (RB-10).
 const CONFIRMADAS = ['confirmada', 'confirmada_cerrada'];
@@ -156,6 +159,83 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
     return r;
   }
 
+  // Comando Cancelar (api-contract § 3.1.2). Busca solo en el salón del remitente (ADR-006) y responde
+  // solo a la dueña: a la clienta no se le avisa (US-01·1.3).
+  async function cancelar(mensaje, salon, inicio) {
+    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
+    log.info('comando_interpretado', { ...base, tipo: 'cancelar' });
+    const pedido = interpretarCancelar(mensaje.texto, hoyColombia(reloj()));
+    if (!pedido.ok) return noEntendido(mensaje, salon, inicio);
+    const { nombre_clienta, telefono } = pedido.datos;
+    const nombre = normalizar(nombre_clienta);
+
+    for (let intento = 1; intento <= INTENTOS_CANCELAR; intento++) {
+      const busqueda = await repo.buscarCitasParaCancelar({ salon_id: salon.salon_id, inicio: pedido.datos.inicio });
+      if (!busqueda.ok) return falloGuardado(mensaje, salon, 'cancelar', busqueda.error, inicio);
+      const ahora = reloj();
+      const coinciden = busqueda.valor.filter(({ cita }) => normalizar(cita.nombre_clienta) === nombre
+        && (!telefono || cita.telefono === telefono) && Date.parse(cita.inicio) > ahora.getTime());
+      if (coinciden.length !== 1) return noEncontrada(mensaje, salon, pedido.datos, coinciden.length, inicio);
+
+      const [{ cita, telefono_seudonimo }] = coinciden;
+      const cambio = cancelarPorDuena({ cita, ahora });
+      if (!cambio.ok) return noEncontrada(mensaje, salon, pedido.datos, 0, inicio);
+      const escrito = await repo.actualizarCita(cambio.cita, { version_esperada: cita.version, telefono_seudonimo });
+      if (!escrito.ok) return falloGuardado(mensaje, salon, 'cancelar', escrito.error, inicio, { cita_id: cita.cita_id });
+      if (escrito.valor === 'conflicto') {
+        log.warn('cancelacion_conflicto', { ...base, cita_id: cita.cita_id, intento });
+        continue;
+      }
+      return cancelada(mensaje, salon, cambio, inicio);
+    }
+    return falloGuardado(mensaje, salon, 'cancelar', { codigo: 'conflicto' }, inicio);
+  }
+
+  async function cancelada(mensaje, salon, { cita, estado_anterior }, inicio) {
+    const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, cita_id: cita.cita_id };
+    const evento = await repo.agregarEvento({
+      tipo: 'CitaCanceladaPorLaDueña', version: 1, salon_id: salon.salon_id, cita_id: cita.cita_id,
+      causado_por: mensaje.mensaje_id, clave_idempotencia: `CitaCanceladaPorLaDueña:${mensaje.mensaje_id}`,
+      datos: { estado_anterior },
+    });
+    if (evento.ok) log.info('CitaCanceladaPorLaDueña', { ...base, estado_anterior, resultado: 'cancelada' });
+    else {
+      // La cita ya está cancelada: se confirma igual (mismo criterio que OQ-H2-7).
+      log.error('fallo_guardado', { ...base, operacion: 'evento_cita_cancelada', error_tipo: evento.error.codigo });
+      metricas.publicar('FallosGuardado', 1);
+    }
+    const variables = { clienta: cita.nombre_clienta, dia_texto: diaTexto(cita.inicio), hora_texto: horaTexto(cita.inicio) };
+    const envio = await responder(mensaje, salon, 'R-08', variables, cita.cita_id, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: 'cancelada', cita_id: cita.cita_id } };
+  }
+
+  // Ninguna coincidencia (o una cita pasada o final) → R-09; varias → R-09b sin cancelar ninguna.
+  async function noEncontrada(mensaje, salon, { nombre_clienta, inicio: inicioCita }, coincidencias, inicio) {
+    const ambigua = coincidencias > 1;
+    const evento = await repo.agregarEvento({
+      tipo: 'CancelacionNoEncontrada', version: 1, salon_id: salon.salon_id,
+      causado_por: mensaje.mensaje_id, clave_idempotencia: `CancelacionNoEncontrada:${mensaje.mensaje_id}`,
+      datos: { ambigua },
+    });
+    if (!evento.ok) log.error('fallo_guardado', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, operacion: 'evento_cancelacion_no_encontrada', error_tipo: evento.error.codigo });
+    log.info('CancelacionNoEncontrada', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, ambigua, coincidencias, resultado: 'no_encontrada' });
+    // R-09 repite el nombre que escribió la propia dueña (OQ-H6-8).
+    const [codigo, variables] = ambigua
+      ? ['R-09b', {}]
+      : ['R-09', { clienta: nombre_clienta, dia_texto: diaTexto(inicioCita), hora_texto: horaTexto(inicioCita) }];
+    const envio = await responder(mensaje, salon, codigo, variables, null, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: 'no_encontrada' } };
+  }
+
+  async function noEntendido(mensaje, salon, inicio) {
+    log.info('comando_no_entendido', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, resultado: 'no_entendido' });
+    const envio = await responder(mensaje, salon, 'R-06', {}, null, inicio);
+    if (!envio.ok) return fallo(envio, mensaje);
+    return { ok: true, valor: { clasificacion: 'duena', resultado: 'no_entendido' } };
+  }
+
   async function vista(mensaje, salon, inicio) {
     const base = { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id };
     log.info('comando_interpretado', { ...base, tipo: 'vista' });
@@ -223,11 +303,8 @@ export function crearProcesador({ repo, canal, log, reloj = () => new Date(), me
       }
       if (comando === 'registrar') return registrar(mensaje, salon, inicio);
       if (comando === 'vista') return vista(mensaje, salon, inicio);
-
-      log.info('comando_no_entendido', { correlacion_id: mensaje.mensaje_id, salon_id: salon.salon_id, resultado: 'no_entendido' });
-      const envio = await responder(mensaje, salon, 'R-06', {}, null, inicio);
-      if (!envio.ok) return fallo(envio, mensaje);
-      return { ok: true, valor: { clasificacion: 'duena', resultado: 'no_entendido' } };
+      if (comando === 'cancelar') return cancelar(mensaje, salon, inicio);
+      return noEntendido(mensaje, salon, inicio);
     },
   };
 }

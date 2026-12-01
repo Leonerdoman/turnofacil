@@ -12,13 +12,16 @@ export async function crearTablaDynamo({ nombre }) {
       const r = await cliente.send(new GetCommand({ TableName: nombre, Key: clave }));
       return r.Item ?? null;
     },
-    async put(item, { siNoExiste = false } = {}) {
+    async put(item, { siNoExiste = false, siVersion } = {}) {
       try {
         await cliente.send(
           new PutCommand({
             TableName: nombre,
             Item: item,
             ...(siNoExiste ? { ConditionExpression: 'attribute_not_exists(pk)' } : {}),
+            ...(siVersion !== undefined
+              ? { ConditionExpression: 'version = :v', ExpressionAttributeValues: { ':v': siVersion } }
+              : {}),
           }),
         );
         return true;

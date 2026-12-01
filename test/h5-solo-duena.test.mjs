@@ -42,6 +42,7 @@ test('AC-2 · una clienta que escribe una orden no recibe respuesta y su cita si
   assert.match(r05.texto, /^Esa cita ya estaba guardada para .+ a las 3:00 p\. m\. No hice cambios\.$/);
   assert.equal(lineasDe(lineas, 'remitente_clasificado').filter((l) => l.remitente === 'clienta').length, 1);
   assert.equal(lineasDe(lineas, 'RespuestaNoEntendida').length, 1);
+  assert.deepEqual(lineasDe(lineas, 'comando_de_no_duena').map((l) => l.tipo_comando), ['cancelar']);
 });
 
 test('una clienta que pide la vista o intenta registrar no recibe nada y no cambia citas', async () => {

@@ -66,6 +66,29 @@ function contratoRepositorio(nombre, crear) {
     assert.equal(c.condicion, 'activa');
     assert.deepEqual(Object.keys(c).sort(), ['condicion', 'creado_en', 'telefono_seudonimo']);
   });
+
+  test(`${nombre}: buscar citas para cancelar por inicio exacto y actualizar por versión`, async () => {
+    const repo = crear();
+    const base = { salon_id: 'S1', nombre_clienta: 'Marta', telefono: '+573000000130', servicio: 'uñas', estado: 'guardada' };
+    const inicio = '2105-03-20T14:00:00-05:00';
+    await repo.guardarCita({ ...base, cita_id: 'C1', inicio }, { telefono_seudonimo: 'aa' });
+    await repo.guardarCita({ ...base, cita_id: 'C2', inicio: '2105-03-20T15:30:00-05:00' }, { telefono_seudonimo: 'aa' });
+    await repo.guardarCita({ ...base, cita_id: 'C3', salon_id: 'S2', inicio }, { telefono_seudonimo: 'aa' });
+    await repo.guardarCita({ ...base, cita_id: 'C4', inicio, estado: 'cancelada_duena' }, { telefono_seudonimo: 'bb' });
+    const r = await repo.buscarCitasParaCancelar({ salon_id: 'S1', inicio });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.valor.map((x) => [x.cita.cita_id, x.telefono_seudonimo]), [['C1', 'aa']]);
+    assert.equal(r.valor[0].cita.pk, undefined);
+    const { cita } = r.valor[0];
+    const nueva = { ...cita, estado: 'cancelada_duena' };
+    assert.deepEqual(await repo.actualizarCita(nueva, { version_esperada: 1, telefono_seudonimo: 'aa' }), { ok: true, valor: 'ok' });
+    assert.equal((await repo.actualizarCita({ ...cita, estado: 'confirmada' }, { version_esperada: 1, telefono_seudonimo: 'aa' })).valor, 'conflicto');
+    const [guardada] = (await repo.listarCitas('S1')).valor.filter((c) => c.cita_id === 'C1');
+    assert.equal(guardada.estado, 'cancelada_duena');
+    assert.equal(guardada.version, 2);
+    assert.deepEqual((await repo.buscarCitasParaCancelar({ salon_id: 'S1', inicio })).valor, []);
+  });
+
 }
 
 test('memoria: asegurar no pisa un Contacto dado de baja y la clave es por seudónimo', async () => {

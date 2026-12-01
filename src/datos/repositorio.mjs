@@ -1,6 +1,7 @@
 import { claves, sinClaves } from './claves.mjs';
 import { nuevoUlid } from '../comun/ulid.mjs';
 import { ahoraColombia } from '../comun/hora.mjs';
+import { CANCELABLES } from '../dominio/cita.mjs';
 
 // Puerto Repositorio (api-contract § 4.2, subconjunto de H1) sobre una tabla con
 // get/put/query. La tabla cambia (memoria o DynamoDB); la lógica es la misma (ADR-005).
@@ -68,6 +69,23 @@ export function crearRepositorio({ tabla }) {
         (await tabla.query({ pk: claves.salon(salonId).pk, skDesde: 'CITA#' }))
           .filter((i) => i.sk.startsWith('CITA#'))
           .map(sinClaves)),
+
+    // Citas de ese inicio exacto en el salón, solo en estados cancelables (api-contract § 4.2).
+    // El nombre y el teléfono los compara el Procesador (plan-H6, OQ-H6-6).
+    buscarCitasParaCancelar: ({ salon_id, inicio }) =>
+      resultado(async () => {
+        const prefijo = `CITA#${inicio}#`;
+        return (await tabla.query({ pk: claves.salon(salon_id).pk, skDesde: prefijo }))
+          .filter((i) => i.sk.startsWith(prefijo) && CANCELABLES.includes(i.estado))
+          .map((i) => ({ cita: sinClaves(i), telefono_seudonimo: i.sk.slice(prefijo.length) }));
+      }),
+
+    // Escritura condicional por versión: si otro cambió la cita entre medio, da 'conflicto'.
+    actualizarCita: (cita, { version_esperada, telefono_seudonimo }) =>
+      resultado(async () => {
+        const item = { ...claves.cita(cita.salon_id, cita.inicio, telefono_seudonimo), ...cita, version: version_esperada + 1 };
+        return (await tabla.put(item, { siVersion: version_esperada })) ? 'ok' : 'conflicto';
+      }),
 
     listarEventos: (salonId) =>
       resultado(async () => (await tabla.query({ pk: claves.auditoriaPk(salonId) })).map(sinClaves)),
