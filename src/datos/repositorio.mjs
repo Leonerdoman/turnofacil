@@ -290,6 +290,57 @@ export function crearRepositorio({ tabla }) {
         return lista;
       }),
 
+    // Aviso a la dueña (domain-model § 3.7): uno por respuesta aplicada; un mensaje repetido no crea otro.
+    // Sin nombre, servicio ni teléfono: el destino se lee del salón al enviar (ADR-007).
+    crearAviso: (aviso) =>
+      resultado(async () => {
+        const clave = claves.aviso(aviso.cita_id, aviso.respuesta_id);
+        const item = { ...clave, ...aviso, version: 1 };
+        if (await tabla.put(item, { siNoExiste: true })) return { creado: true, aviso: sinClaves(item) };
+        return { creado: false, aviso: sinClaves(await tabla.get(clave)) };
+      }),
+
+    leerAviso: (citaId, respuestaId) => resultado(async () => sinClaves(await tabla.get(claves.aviso(citaId, respuestaId)))),
+
+    listarAvisosDeCita: (citaId) =>
+      resultado(async () =>
+        (await tabla.query({ pk: claves.citaRef(citaId).pk, skDesde: 'AVISO#' }))
+          .filter((i) => i.sk.startsWith('AVISO#')).map(sinClaves)
+          .sort((a, b) => a.secuencia - b.secuencia)),
+
+    actualizarAviso: (aviso, { version_esperada }) =>
+      resultado(async () => {
+        const item = { ...claves.aviso(aviso.cita_id, aviso.respuesta_id), ...aviso, version: version_esperada + 1 };
+        return (await tabla.put(item, { siVersion: version_esperada })) ? 'ok' : 'conflicto';
+      }),
+
+    guardarAgendaAviso: ({ cita_id, respuesta_id, proximo_intento_en }) =>
+      resultado(async () => {
+        await tabla.put({ ...claves.agendaAviso(proximo_intento_en, cita_id, respuesta_id), cita_id, respuesta_id }, { siNoExiste: true });
+        return null;
+      }),
+
+    // Agenda de hoy y de ayer: avisos listos que siguen en reintentar. Las entradas no se borran (sin DeleteItem).
+    listarAvisosPorReintentar: ({ ahora }) =>
+      resultado(async () => {
+        const ms = ahora.getTime();
+        const hasta = isoColombia(ms);
+        const dias = [isoColombia(ms - 24 * 3600 * 1000), hasta].map((t) => t.slice(0, 10));
+        const vistos = new Set();
+        const lista = [];
+        for (const dia of dias) {
+          for (const e of await tabla.query({ pk: `AVISOAGENDA#${dia}` })) {
+            if (e.sk.slice(0, 25) > hasta) continue;
+            const clave = `${e.cita_id}#${e.respuesta_id}`;
+            if (vistos.has(clave)) continue;
+            vistos.add(clave);
+            const aviso = sinClaves(await tabla.get(claves.aviso(e.cita_id, e.respuesta_id)));
+            if (aviso?.estado === 'reintentar' && Date.parse(aviso.proximo_intento_en) <= ms) lista.push(aviso);
+          }
+        }
+        return lista;
+      }),
+
     leerConfigCanalEmulado: () => resultado(async () => sinClaves(await tabla.get(claves.configCanalEmulado()))),
   };
 }

@@ -18,6 +18,9 @@ export const claves = {
   enviado: (seudonimo, enviadoEn, citaId, tipo) => ({ pk: `ENVIADOS#${seudonimo}`, sk: `${enviadoEn}#${citaId}#${tipo}` }),
   respuesta: (pk, recibidaEn, mensajeId) => ({ pk, sk: `RESP#${recibidaEn}#${mensajeId}` }),
   agendaCierre: (inicio, citaId) => ({ pk: `CIERREAGENDA#${inicio.slice(0, 10)}`, sk: `${inicio}#${citaId}` }),
+  // H11: aviso a la dueña (uno por respuesta aplicada) y agenda de reintentos del vigilante.
+  aviso: (citaId, respuestaId) => ({ pk: `CITAID#${citaId}`, sk: `AVISO#${respuestaId}` }),
+  agendaAviso: (hora, citaId, respuestaId) => ({ pk: `AVISOAGENDA#${hora.slice(0, 10)}`, sk: `${hora}#${citaId}#${respuestaId}` }),
   auditoriaPk: (salonId) => `AUDITORIA#${salonId}`,
   configCanalEmulado: () => ({ pk: 'CONFIG', sk: 'CANAL_EMULADO' }),
   envioEmulado: (destino, enviadoEn, mensajeId) => ({ pk: `EMU#${destino}`, sk: `${enviadoEn}#${mensajeId}` }),

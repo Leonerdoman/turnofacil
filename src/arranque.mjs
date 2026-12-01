@@ -12,6 +12,7 @@ import { crearProgramadorAws } from './recordatorios/programador.mjs';
 import { crearEmisor, esCargaRecordatorio } from './recordatorios/emisor.mjs';
 import { crearVigilante } from './recordatorios/vigilante.mjs';
 import { crearCierre, esCargaCierre } from './recordatorios/cierre.mjs';
+import { crearAvisarDuena } from './respuestas/avisar-duena.mjs';
 
 const RUTAS = {
   'POST /prueba/canal-emulado/mensajes': recibirMensaje,
@@ -45,7 +46,8 @@ export function crearHandler({ repo, almacen, env = {}, salida, reloj, canal: ca
   const emitir = crearEmisor({ repo, canal, log: logEmisor, metricas, reloj });
   const logCierre = raiz.hijo('cierre');
   const cerrar = crearCierre({ repo, log: logCierre, metricas, reloj });
-  const vigilar = crearVigilante({ repo, emitir, cerrar, log: logVigilante, metricas, reloj });
+  const { reintentarAviso } = crearAvisarDuena({ repo, canal, log: logVigilante, metricas, reloj });
+  const vigilar = crearVigilante({ repo, emitir, cerrar, reintentarAviso, log: logVigilante, metricas, reloj });
 
   // Tareas que no son peticiones HTTP (.build/reglas.md): nunca lanzan; los errores quedan en ERROR.
   async function atenderTarea(evento) {

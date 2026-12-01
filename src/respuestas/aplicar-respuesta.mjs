@@ -3,6 +3,7 @@ import { detectarComando } from '../interprete/comando.mjs';
 import { aplicarRespuesta } from '../dominio/cita.mjs';
 import { ahoraColombia } from '../comun/hora.mjs';
 import { crearAplicarBaja } from './aplicar-baja.mjs';
+import { crearAvisarDuena } from './avisar-duena.mjs';
 
 const INTENTOS = 2; // se relee una sola vez tras un conflicto de versión (mismo criterio que OQ-H6-5)
 const LARGO_RESPONDE_A = 256;
@@ -11,7 +12,7 @@ const sinMetricas = { publicar() {} };
 // Respuesta de la clienta (api-contract § 3.3): clasifica, asocia la cita solo desde el número remitente
 // (security § 4.2), aplica la transición y guarda la respuesta (RF-12). Solo le contesta la baja (R-20, H10).
 // Nunca registra ni guarda el texto, el nombre, el servicio ni el teléfono (ADR-007, OQ-H9-3).
-export function crearAtenderRespuesta({ repo, canal, log, metricas = sinMetricas, reloj = () => new Date() }) {
+export function crearAtenderRespuesta({ repo, canal, log, metricas = sinMetricas, reloj = () => new Date(), avisarDuena = crearAvisarDuena({ repo, canal, log, metricas, reloj }) }) {
   const aplicarBaja = crearAplicarBaja({ repo, canal, log, metricas, reloj });
   async function citaAsociada(mensaje, telefono_seudonimo, base) {
     const r = mensaje.responde_a;
@@ -84,6 +85,9 @@ export function crearAtenderRespuesta({ repo, canal, log, metricas = sinMetricas
       const datos = resultado.evento === 'CitaCanceladaPorLaClienta' ? { estado_anterior: resultado.estado_anterior } : {};
       await evento(resultado.evento, cita, mensaje, datos);
       log.info(resultado.evento, { ...base, salon_id: cita.salon_id, cita_id, ...datos });
+      // Aviso a la dueña en la misma transición (RFC § 5.9, FI-5). Si falla, la cita queda igual
+      // y el mensaje no se reintenta: el aviso tiene sus propios reintentos (ADR-004).
+      await avisarDuena.avisar({ cita, evento: resultado.evento, respuesta_id: mensaje.mensaje_id });
     } else if (clasificacion === 'no_entendida') {
       if (cita) await evento('RespuestaNoEntendida', cita, mensaje, { tipo_contenido });
       log.info('RespuestaNoEntendida', { ...base, cita_id, tipo_contenido });

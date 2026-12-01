@@ -265,3 +265,52 @@ test('H10 memoria: un evento sin cita queda en el historial del contacto, una so
   assert.equal(lista[0].tipo, 'ClientaDadaDeBaja');
   assert.equal([...tabla.items.keys()].some((k) => k.startsWith('AUDITORIA#null')), false);
 });
+
+// H11: avisos a la dueña (S-DB-1).
+const avisoBase = (respuesta_id, secuencia, tipo = 'cancelacion') => ({
+  cita_id: '01JCITA00000000000000000000', salon_id: 'S1', respuesta_id, tipo, secuencia,
+  estado: 'pendiente', intentos: [], creado_en: `2026-12-04T18:3${secuencia}:00-05:00`,
+});
+
+test('avisos: crearAviso es idempotente por respuesta y la secuencia sale de los previos', async () => {
+  const repo = crearRepositorioMemoria();
+  const a = await repo.crearAviso(avisoBase('emu.1', 1));
+  const b = await repo.crearAviso({ ...avisoBase('emu.1', 2), estado: 'enviado' });
+  assert.equal(a.valor.creado, true);
+  assert.equal(b.valor.creado, false);
+  assert.equal(b.valor.aviso.secuencia, 1);
+  assert.equal(b.valor.aviso.estado, 'pendiente');
+  await repo.crearAviso(avisoBase('emu.2', 2, 'reconfirmacion'));
+  const lista = (await repo.listarAvisosDeCita('01JCITA00000000000000000000')).valor;
+  assert.deepEqual(lista.map((x) => [x.secuencia, x.tipo]), [[1, 'cancelacion'], [2, 'reconfirmacion']]);
+});
+
+test('avisos: actualizarAviso con versión', async () => {
+  const repo = crearRepositorioMemoria();
+  const { aviso } = (await repo.crearAviso(avisoBase('emu.1', 1))).valor;
+  assert.equal((await repo.actualizarAviso({ ...aviso, estado: 'enviado' }, { version_esperada: aviso.version })).valor, 'ok');
+  assert.equal((await repo.actualizarAviso({ ...aviso, estado: 'no_entregado' }, { version_esperada: aviso.version })).valor, 'conflicto');
+  assert.equal((await repo.leerAviso(aviso.cita_id, 'emu.1')).valor.estado, 'enviado');
+});
+
+test('avisos: la agenda respeta la hora, el cambio de día y solo devuelve los que siguen en reintentar', async () => {
+  const repo = crearRepositorioMemoria();
+  const cita_id = '01JCITA00000000000000000000';
+  for (const [id, sec, prox] of [['emu.1', 1, '2026-12-04T23:59:50-05:00'], ['emu.2', 2, '2026-12-05T00:00:30-05:00'], ['emu.3', 3, '2026-12-05T00:00:05-05:00']]) {
+    const { aviso } = (await repo.crearAviso(avisoBase(id, sec))).valor;
+    await repo.actualizarAviso({ ...aviso, estado: 'reintentar', proximo_intento_en: prox }, { version_esperada: aviso.version });
+    await repo.guardarAgendaAviso({ cita_id, respuesta_id: id, proximo_intento_en: prox });
+  }
+  const a3 = (await repo.leerAviso(cita_id, 'emu.3')).valor;
+  await repo.actualizarAviso({ ...a3, estado: 'enviado' }, { version_esperada: a3.version });
+  const lista = (await repo.listarAvisosPorReintentar({ ahora: new Date('2026-12-05T00:00:10-05:00') })).valor;
+  assert.deepEqual(lista.map((x) => x.respuesta_id), ['emu.1']);
+});
+
+test('avisos: almacén caído → error_almacen', async () => {
+  const tabla = crearTablaMemoria();
+  const repo = crearRepositorioMemoria(tabla);
+  tabla.fallar = true;
+  assert.equal((await repo.crearAviso(avisoBase('emu.1', 1))).error.codigo, 'error_almacen');
+  assert.equal((await repo.listarAvisosPorReintentar({ ahora: new Date() })).error.codigo, 'error_almacen');
+});

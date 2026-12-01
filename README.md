@@ -20,7 +20,7 @@ La aplicación está publicada en <https://zvhwxb2sbh.execute-api.us-east-2.amaz
 | H8 | Enviar los dos recordatorios a la clienta | Funcionando |
 | H9 | La clienta confirma o cancela respondiendo | Funcionando |
 | H10 | La clienta se da de baja | Funcionando |
-| H11 | Avisar a la dueña cuando una clienta cancela | Pendiente |
+| H11 | Avisar a la dueña cuando una clienta cancela | Funcionando |
 | H12 | Operaciones de soporte del equipo | Pendiente |
 
 ## Qué hay en este repositorio
